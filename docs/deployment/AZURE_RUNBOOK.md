@@ -148,10 +148,22 @@ private endpoints) are not changed by the script.
    CLIENT_ID="$(az ad app create --display-name experiment-tracker-deploy \
      --query appId -o tsv | tr -d '\r')"
    SP_ID="$(az ad sp create --id "$CLIENT_ID" --query id -o tsv | tr -d '\r')"
+   # Build the subject from what GitHub actually puts in the token; never type
+   # it from the repo name. This repo uses GitHub's immutable subject, so the
+   # prefix carries owner and repo IDs:
+   #   repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>
+   # A name-only subject (repo:Addis-Energy/experiment-tracking-sandbox:...) is
+   # rejected at azure/login.
+   SUB_API="repos/$GH_REPO_PATH/actions/oidc/customization/sub"
+   gh api "$SUB_API"   # shows use_default, use_immutable_subject, sub_claim_prefix
+   [ "$(gh api "$SUB_API" --jq .use_default)" = true ] ||
+     { echo "custom OIDC claims in use: build the subject from include_claim_keys"; false; }
+   GH_SUB="$(gh api "$SUB_API" --jq .sub_claim_prefix | tr -d '\r'):ref:refs/heads/main"
+   echo "$GH_SUB"
    az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
      \"name\": \"github-main\",
      \"issuer\": \"https://token.actions.githubusercontent.com\",
-     \"subject\": \"repo:$GH_REPO_PATH:ref:refs/heads/main\",
+     \"subject\": \"$GH_SUB\",
      \"audiences\": [\"api://AzureADTokenExchange\"]}"
    # Contributor on BOTH groups: the app group for the deploy, the DB group for
    # the temporary firewall rule around migrations.
@@ -183,9 +195,13 @@ private endpoints) are not changed by the script.
    Expected: 10 secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
    `AZURE_SUBSCRIPTION_ID`, `AZURE_DATABASE_URL`, six `VITE_FIREBASE_*`) and 4
    variables (`AZURE_APP_RG`, `AZURE_DB_RG`, `AZURE_APP`, `AZURE_PG_SERVER`).
-   If this fails: the role assignment can take a few minutes to apply; a login
-   error in the workflow usually means the federated subject does not match the
-   repo path exactly. An authorization error on the firewall step means the
+   Expected from the `echo "$GH_SUB"` line:
+   `repo:Addis-Energy@<digits>/experiment-tracking-sandbox@<digits>:ref:refs/heads/main`.
+   If this fails: the role assignment can take a few minutes to apply. A login
+   error in the workflow ("no matching federated identity record") means the
+   credential's subject differs from the token's. The error message prints the
+   token's subject, so compare it with
+   `az ad app federated-credential list --id "$CLIENT_ID" --query "[].subject"`. An authorization error on the firewall step means the
    Contributor assignment on the DB group is missing.
 3. Check the firewall:
    ```bash
@@ -213,9 +229,10 @@ private endpoints) are not changed by the script.
    `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_DATABASE_URL`
    and the six `VITE_FIREBASE_*` must be set, plus repo variables `AZURE_APP_RG`,
    `AZURE_DB_RG`, `AZURE_APP`, `AZURE_PG_SERVER` (step 2b).
-   If this fails: the GitHub federated credential subject must be exactly
-   `repo:<org>/<repo>:ref:refs/heads/main` (the repo must already be in the Addis
-   org). The very first deploy needs the empty-schema restore below first, so a
+   If this fails: the federated credential subject must equal the token's
+   subject exactly, which here is the immutable form
+   `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>:ref:refs/heads/main`
+   (step 2b reads it from GitHub). The very first deploy needs the empty-schema restore below first, so a
    migration failure here before step R1.3 is expected; rerun after the restore.
 
 ### R1.1 Dump the lab PC

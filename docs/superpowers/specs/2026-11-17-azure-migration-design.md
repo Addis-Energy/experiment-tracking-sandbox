@@ -301,5 +301,5 @@ The portal wizard defaulted to General Purpose D4ds_v5 with HA and Premium SSD v
    - Then the custom domain and an App Service Managed Certificate (SNI).
    - Firebase authorized domains: `data.addisenergy.com` and the default host.
 5. Michael Alexander as a second subscription Owner; budget alert at about $120/month; optionally a CanNotDelete lock on the resource group.
-6. Mat needs admin on the transferred repo (GitHub left him with write access). Then the OIDC credential for `repo:Addis-Energy/experiment-tracking-sandbox:ref:refs/heads/main`, the repo secrets and variables, and the first deploy.
+6. Mat needs admin on the transferred repo (GitHub left him with write access). Then the OIDC credential, whose subject is the repo's immutable form `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>:ref:refs/heads/main` (read from `gh api repos/.../actions/oidc/customization/sub`; the name-only form is rejected). Then the repo secrets and variables, and the first deploy.
 7. Rehearsal the week of 2026-11-30; switch Thursday 2026-12-03; fallback 2026-12-10.
