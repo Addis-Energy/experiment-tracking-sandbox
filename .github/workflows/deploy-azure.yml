@@ -109,9 +109,10 @@ jobs:
         run: |
           ip=$(curl -fsS https://api.ipify.org)
           [ -n "$ip" ] || { echo "Could not determine runner IP"; exit 1; }
+          # Current CLI syntax: --server-name = server, --name = rule.
           az postgres flexible-server firewall-rule create \
-            --resource-group "$DB_RG" --name "$PG_SERVER" \
-            --rule-name "$FW_RULE" \
+            --resource-group "$DB_RG" --server-name "$PG_SERVER" \
+            --name "$FW_RULE" \
             --start-ip-address "$ip" --end-ip-address "$ip"
 
       - name: Run Alembic migrations
@@ -129,8 +130,8 @@ jobs:
           && steps.fw_add.outcome != 'skipped'
         run: |
           az postgres flexible-server firewall-rule delete \
-            --resource-group "$DB_RG" --name "$PG_SERVER" \
-            --rule-name "$FW_RULE" --yes \
+            --resource-group "$DB_RG" --server-name "$PG_SERVER" \
+            --name "$FW_RULE" --yes \
             || echo "::warning::Could not delete firewall rule $FW_RULE"
 
       # frontend/dist is gitignored but must ship (FastAPI serves it). App Service

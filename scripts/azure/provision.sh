@@ -44,13 +44,23 @@ SUB_ID="$(azv account show --query id -o tsv)"
 az extension add --name scheduled-query --yes --only-show-errors >/dev/null
 ADMIN_OBJECT_ID="${ADMIN_OBJECT_ID:-$(azv ad signed-in-user show --query id -o tsv)}"
 
+# Current Azure CLI firewall-rule syntax: --server-name = server, --name = rule.
+# Older CLIs (2.80 and before) used --name for the server and a separate
+# rule flag, and reject --server-name.
+az postgres flexible-server firewall-rule create -h 2>/dev/null |
+  grep -q -- '--server-name' || {
+  echo "Azure CLI too old for 'firewall-rule --server-name'; run: az upgrade" >&2
+  exit 1
+}
+
 # Create-or-update by name. Refuses any 0.* start IP (no Azure-services rule).
 add_fw_rule() {  # name ip
   if [[ "$2" == 0.* ]]; then
     echo "refusing firewall rule $1 for $2" >&2; exit 1
   fi
-  az postgres flexible-server firewall-rule create -g "$DB_RG" -n "$PG" \
-    --rule-name "$1" --start-ip-address "$2" --end-ip-address "$2" -o none
+  az postgres flexible-server firewall-rule create -g "$DB_RG" \
+    --server-name "$PG" --name "$1" \
+    --start-ip-address "$2" --end-ip-address "$2" -o none
 }
 
 step "Resource groups"

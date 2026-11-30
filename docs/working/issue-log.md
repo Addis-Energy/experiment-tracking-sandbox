@@ -3317,3 +3317,15 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Decision logged:** no (window choice recorded in the spec §5.10)
 - **Follow-up (2026-11-30, same PR):** Runbook Section 0 now starts with `export MSYS_NO_PATHCONV=1`. Mat hit Git Bash rewriting `/subscriptions/...` resource IDs into Windows paths on an az command. The `cp` of `azure.env.example` now runs only if `azure.env` is missing, because re-running Section 0 in a new window would otherwise wipe the filled-in IPs and email.
 - **Follow-up (2026-11-30, same PR):** R1.0 step 2b builds the federated credential subject from `gh api repos/<repo>/actions/oidc/customization/sub` (`sub_claim_prefix` + `:ref:refs/heads/main`) instead of the repo name. The repo uses GitHub's immutable subject, `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>`, so a name-only subject would fail `azure/login`. It uses `gh --jq` (no `jq` in Git Bash), stops if custom claims are configured, and step 6 and the spec §7 quote the immutable form. Dry-run against the repo produced the expected shape.
+
+## 2026-11-30 | inline (#196) — current Azure CLI firewall-rule syntax (`fix/deploy-firewall-cli-args`)
+- **Why:** the GitHub runner's Azure CLI rejected `firewall-rule create --name <server> --rule-name <rule>` with "the following arguments are required: --server-name/-s". The current form is `--server-name <server> --name <rule>`. Mat's laptop CLI (2.80) only knows the old form, which is why `provision.sh` had worked locally.
+- **What changed:**
+  - `deploy-azure.yml`: the open and close firewall steps use the new form. The close step still runs under `always()` and tolerates a missing rule.
+  - `provision.sh`, `grant_db_access.sh`, `revoke_db_access.sh`: the new form for create/show/delete, plus a version check that stops with "run: az upgrade" on a CLI that lacks `--server-name`, instead of an argument error.
+  - Runbook: the firewall `list` example uses the new form; Section 0 has the CLI version check (the `MSYS_NO_PATHCONV` export was already there from PR #203).
+  - Runbook R1.0 step 2b: the credential is named `github-main-ids`, with the org's immutable-ID subject written out. "If this fails" adds AADSTS700213 and the `--server-name/-s` CLI error.
+- **Branch:** stacked on `fix/azure-heartbeat-window` (PR #203), so this PR carries those commits too.
+- **Files changed:** `.github/workflows/deploy-azure.yml`, `scripts/azure/{provision.sh,grant_db_access.sh,revoke_db_access.sh}`, `docs/deployment/AZURE_RUNBOOK.md`
+- **Tests added:** no — `bash -n`, the workflow YAML parses, no `--rule-name` left; the new syntax is unverifiable locally until `az upgrade`.
+- **Decision logged:** no

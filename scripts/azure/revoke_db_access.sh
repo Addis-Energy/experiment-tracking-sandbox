@@ -45,6 +45,13 @@ done
 export PGDATABASE="${PGDATABASE:-experiments}"
 export PGSSLMODE="${PGSSLMODE:-require}"
 
+# Current Azure CLI firewall-rule syntax: --server-name = server, --name = rule.
+if ! az postgres flexible-server firewall-rule create -h 2>/dev/null \
+    | grep -q -- '--server-name'; then
+    echo "Azure CLI too old for 'firewall-rule --server-name'; run: az upgrade" >&2
+    exit 1
+fi
+
 RULE="researcher-${NAME//./-}"
 
 # Read-only check: only researcher roles (members of reporting_reader).
@@ -73,11 +80,11 @@ fi
 # Firewall first so no new connections can start. Role is dropped only
 # afterwards, so any failure here leaves the role and the op can re-run.
 if OUT="$(az postgres flexible-server firewall-rule show \
-    --resource-group "$AZ_RG" --name "$AZ_PG_SERVER" \
-    --rule-name "$RULE" --output none 2>&1)"; then
+    --resource-group "$AZ_RG" --server-name "$AZ_PG_SERVER" \
+    --name "$RULE" --output none 2>&1)"; then
     az postgres flexible-server firewall-rule delete \
-        --resource-group "$AZ_RG" --name "$AZ_PG_SERVER" \
-        --rule-name "$RULE" --yes --output none
+        --resource-group "$AZ_RG" --server-name "$AZ_PG_SERVER" \
+        --name "$RULE" --yes --output none
 elif is_rule_not_found "$RULE" "$OUT"; then
     echo "Firewall rule $RULE not found; already removed" >&2
 else

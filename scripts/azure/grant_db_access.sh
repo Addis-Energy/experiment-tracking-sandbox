@@ -44,6 +44,13 @@ done
 export PGDATABASE="${PGDATABASE:-experiments}"
 export PGSSLMODE="${PGSSLMODE:-require}"
 
+# Current Azure CLI firewall-rule syntax: --server-name = server, --name = rule.
+if ! az postgres flexible-server firewall-rule create -h 2>/dev/null \
+    | grep -q -- '--server-name'; then
+    echo "Azure CLI too old for 'firewall-rule --server-name'; run: az upgrade" >&2
+    exit 1
+fi
+
 RULE="researcher-${NAME//./-}"
 PW="$(openssl rand -base64 33 | tr -d '/+=\n' | cut -c1-32)"
 
@@ -64,8 +71,8 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L IN ROLE reporting_reader',
 SQL
 
 if ! az postgres flexible-server firewall-rule create \
-    --resource-group "$AZ_RG" --name "$AZ_PG_SERVER" \
-    --rule-name "$RULE" --start-ip-address "$IP" \
+    --resource-group "$AZ_RG" --server-name "$AZ_PG_SERVER" \
+    --name "$RULE" --start-ip-address "$IP" \
     --end-ip-address "$IP" --output none; then
     echo "Firewall rule failed; role '$NAME' exists. Re-run revoke_db_access.sh" \
         "$NAME before retrying." >&2

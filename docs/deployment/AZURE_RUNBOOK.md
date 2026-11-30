@@ -20,6 +20,11 @@ Run this block in **every new Git Bash window**.
 # Windows paths, which breaks az commands that take resource IDs (role
 # assignments, provision.sh, R1.9). Turn that off for this window.
 export MSYS_NO_PATHCONV=1
+# firewall-rule commands use the current CLI form (--server-name = server,
+# --name = rule). Azure CLI 2.80 and older only know the old form and the
+# scripts stop with "run: az upgrade". Upgrade once per machine.
+az postgres flexible-server firewall-rule create -h | grep -q -- --server-name ||
+  echo "Azure CLI too old: run az upgrade"
 # First time only: create the local file (untracked; the example has the real
 # names, fill in only ADMIN_IP, HQ_IP, ALERT_EMAILS). Never overwrites it.
 [ -f scripts/azure/azure.env ] || cp scripts/azure/azure.env.example scripts/azure/azure.env
@@ -161,7 +166,7 @@ private endpoints) are not changed by the script.
    GH_SUB="$(gh api "$SUB_API" --jq .sub_claim_prefix | tr -d '\r'):ref:refs/heads/main"
    echo "$GH_SUB"
    az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
-     \"name\": \"github-main\",
+     \"name\": \"github-main-ids\",
      \"issuer\": \"https://token.actions.githubusercontent.com\",
      \"subject\": \"$GH_SUB\",
      \"audiences\": [\"api://AzureADTokenExchange\"]}"
@@ -196,16 +201,26 @@ private endpoints) are not changed by the script.
    `AZURE_SUBSCRIPTION_ID`, `AZURE_DATABASE_URL`, six `VITE_FIREBASE_*`) and 4
    variables (`AZURE_APP_RG`, `AZURE_DB_RG`, `AZURE_APP`, `AZURE_PG_SERVER`).
    Expected from the `echo "$GH_SUB"` line:
-   `repo:Addis-Energy@<digits>/experiment-tracking-sandbox@<digits>:ref:refs/heads/main`.
-   If this fails: the role assignment can take a few minutes to apply. A login
-   error in the workflow ("no matching federated identity record") means the
-   credential's subject differs from the token's. The error message prints the
-   token's subject, so compare it with
-   `az ad app federated-credential list --id "$CLIENT_ID" --query "[].subject"`. An authorization error on the firewall step means the
-   Contributor assignment on the DB group is missing.
+   `repo:Addis-Energy@308372251/experiment-tracking-sandbox@1183366203:ref:refs/heads/main`.
+   This org emits the immutable-ID subject (owner ID 308372251, repo ID
+   1183366203). The live credential with that subject is **`github-main-ids`**,
+   added 2026-11-30. A name-only `github-main` credential, if one exists, is never
+   matched and can be deleted.
+
+   If this fails:
+   - **`AADSTS700213: No matching federated identity record found`** at
+     `azure/login`: the credential's subject differs from the token's. The error
+     prints the token's subject; compare it with
+     `az ad app federated-credential list --id "$CLIENT_ID" --query "[].{name:name,subject:subject}"`
+     and add a credential with exactly that subject.
+   - **`the following arguments are required: --server-name/-s`** on the firewall
+     step: the workflow is using the old CLI argument form (`--name <server>
+     --rule-name <rule>`). The current form is `--server-name <server> --name <rule>`.
+   - An authorization error on the firewall step means the Contributor assignment
+     on the DB group is missing. Role assignments can take a few minutes to apply.
 3. Check the firewall:
    ```bash
-   az postgres flexible-server firewall-rule list -g "$DB_RG" -n "$PG" -o table
+   az postgres flexible-server firewall-rule list -g "$DB_RG" --server-name "$PG" -o table
    ```
    Expected: `app-outbound-*` rules (one per App Service outbound IP), the admin IP and
    the HQ IP. No `0.0.0.0` / "Allow Azure services" rule.
