@@ -171,6 +171,20 @@ def test_missing_description_column_returns_error(db_session: Session):
     assert "description" in errors[0]
 
 
+def test_windows_encoded_csv_is_read(db_session: Session):
+    """Excel's 'CSV (Comma delimited)' on Windows writes cp1252, not UTF-8."""
+    exp = _seed(db_session, "HPHT_DESC010", 9710)
+    csv_bytes = "experiment_id,description\nHPHT_DESC010,Olivine at 200 °C\n".encode("cp1252")
+
+    created, _, _, errors, _ = ExperimentDescriptionsService.bulk_set_from_bytes(
+        db_session, csv_bytes, uploaded_by=UPLOADER,
+    )
+
+    assert errors == []
+    assert created == 1
+    assert [n.note_text for n in _descriptions(db_session, exp)] == ["Olivine at 200 °C"]
+
+
 def test_header_aliases_accepted(db_session: Session):
     exp = _seed(db_session, "HPHT_DESC009", 9709)
 

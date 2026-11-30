@@ -56,6 +56,11 @@ def _read_frame(file_bytes: bytes) -> pd.DataFrame:
         return pd.read_excel(io.BytesIO(file_bytes))
     try:
         return pd.read_csv(io.BytesIO(file_bytes))
+    except UnicodeDecodeError:
+        # Excel's "CSV (Comma delimited)" on Windows writes cp1252, and free-text
+        # descriptions carry °, µ and smart quotes; falling through to read_excel
+        # reported a misleading "Excel file format cannot be determined".
+        return pd.read_csv(io.BytesIO(file_bytes), encoding="cp1252")
     except Exception:
         return pd.read_excel(io.BytesIO(file_bytes))
 
