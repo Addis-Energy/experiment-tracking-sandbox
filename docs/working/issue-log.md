@@ -3309,3 +3309,27 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Files changed:** `scripts/azure/{provision.sh,azure.env.example,grant_db_access.sh,revoke_db_access.sh}`, `.github/workflows/deploy-azure.yml`, `docs/deployment/AZURE_RUNBOOK.md`, `docs/superpowers/specs/2026-11-17-azure-migration-design.md`, `docs/working/decisions.md`
 - **Tests added:** no (scripts/workflow/docs; `bash -n`, workflow YAML parsed)
 - **Decision logged:** yes — decisions.md 2026-11-25
+
+## 2026-11-30 | inline — Experiment Descriptions bulk upload (`feat/bulk-upload-description-notes`)
+- **Why:** Mat asked for a less-used upload that sets experiment description notes from a two-column sheet (`experiment_id`, `description`).
+- **What changed:**
+  - New service `backend/services/bulk_uploads/experiment_descriptions.py`. It is a new file and edits none of the locked parsers.
+  - New endpoint `POST /api/bulk-uploads/experiment-descriptions` and a template.
+  - New row under *Less-used uploads* with a **Replace existing descriptions** checkbox.
+- **Mat's decisions (2026-11-30):**
+  - An existing description is skipped unless the checkbox is on. On replace, the text is edited in place (same note id) and signed with the uploader's account; the audit row keeps the old text and author.
+  - A blank description skips the row and never deletes.
+- **Decided in the plan, not by Mat:** a file listing one experiment twice (in any spelling) is rejected.
+- **Review fix:** a CSV saved from Excel on Windows (cp1252) fell through to `read_excel` and reported "Excel file format cannot be determined". It is now re-read as cp1252.
+- **Browser check (dev):** on `SERUM_Dissolution_006-t7`, create → skip → replace each gave the expected response and DB rows. The test note and its 2 audit rows were deleted afterwards.
+- **Deferred minors (not tracked yet):**
+  - An all-digit ID column with a blank row reads as float.
+  - The duplicate pre-scan keys on `normalize_id`, so two distinct stored IDs that normalize alike would falsely reject the file (0 such pairs in the dev DB).
+  - Skip reasons are in `feedbacks` but not shown in the UI.
+  - With overlapping headers (`Note` and `Description`), the first column wins.
+  - The create audit row lacks `note_id`.
+  - No API test drives the real service through the router.
+- **Lint note:** flake8 has no config here. At the default 79 columns it fails repo-wide, so the new code was checked at 120 (0 issues).
+- **Files changed:** `backend/services/bulk_uploads/experiment_descriptions.py`, `backend/api/routers/bulk_uploads.py`, `frontend/src/api/bulkUploads.ts`, `frontend/src/pages/BulkUploads.tsx`, `frontend/src/pages/__tests__/BulkUploads.test.tsx`, `tests/services/bulk_uploads/test_experiment_descriptions.py`, `tests/api/test_bulk_uploads.py`, `docs/api/API_REFERENCE.md`, `docs/upload_templates/experiment_descriptions.md`, `docs/user_guide/BULK_UPLOADS.md` (+ `project_context` copies), `.claude/rules/MODELS-notes.md`, `docs/superpowers/plans/2026-11-30-bulk-upload-experiment-descriptions.md`, `docs/working/issue-log.md`
+- **Tests added:** yes. Service: 11 pytest. API: 4 pytest plus 2 parametrized cases. Page: 1 new vitest case and new assertions in the existing layout test. Scoped suite: 1981 passed; vitest pages: 123 passed; lint and type-check exit 0.
+- **Decision logged:** no (the upload's behaviour is recorded in the plan and in `upload_templates/experiment_descriptions.md`)
