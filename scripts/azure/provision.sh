@@ -44,13 +44,23 @@ SUB_ID="$(azv account show --query id -o tsv)"
 az extension add --name scheduled-query --yes --only-show-errors >/dev/null
 ADMIN_OBJECT_ID="${ADMIN_OBJECT_ID:-$(azv ad signed-in-user show --query id -o tsv)}"
 
+# Current Azure CLI firewall-rule syntax: --server-name = server, --name = rule.
+# Older CLIs (2.80 and before) used --name for the server and a separate
+# rule flag, and reject --server-name.
+az postgres flexible-server firewall-rule create -h 2>/dev/null |
+  grep -q -- '--server-name' || {
+  echo "Azure CLI too old for 'firewall-rule --server-name'; run: az upgrade" >&2
+  exit 1
+}
+
 # Create-or-update by name. Refuses any 0.* start IP (no Azure-services rule).
 add_fw_rule() {  # name ip
   if [[ "$2" == 0.* ]]; then
     echo "refusing firewall rule $1 for $2" >&2; exit 1
   fi
-  az postgres flexible-server firewall-rule create -g "$DB_RG" -n "$PG" \
-    --rule-name "$1" --start-ip-address "$2" --end-ip-address "$2" -o none
+  az postgres flexible-server firewall-rule create -g "$DB_RG" \
+    --server-name "$PG" --name "$1" \
+    --start-ip-address "$2" --end-ip-address "$2" -o none
 }
 
 step "Resource groups"
@@ -172,7 +182,9 @@ az monitor action-group create -g "$APP_RG" -n "$AG" --short-name addisalert \
   "${AG_ARGS[@]}" -o none
 AG_ID="$(azv monitor action-group show -g "$APP_RG" -n "$AG" --query id -o tsv)"
 
-# Heartbeat: fire when no blob write to heartbeat/labpc-backup in 36 h.
+# Heartbeat: fire when no blob write to heartbeat/labpc-backup in 48 h.
+# Azure only accepts fixed windows (24 h, 48 h, ...); 24 h would false-alarm
+# whenever a nightly backup finishes later than the night before.
 # Zero matching rows means count < 1, so the alert fires on silence.
 # Created disabled: no heartbeat is sent until the switch, so it would fire
 # from day one. The runbook enables it at R2 step 6. Re-running this script
@@ -182,10 +194,10 @@ HB_QUERY='StorageBlobLogs
 | where Uri contains "heartbeat/labpc-backup"'
 az monitor scheduled-query create -g "$APP_RG" -n labpc-backup-heartbeat \
   --scopes "$LAW_ID" --condition "count 'hb' < 1" \
-  --condition-query hb="$HB_QUERY" --window-size 36h \
+  --condition-query hb="$HB_QUERY" --window-size 48h \
   --evaluation-frequency 1h --severity 1 --action-groups "$AG_ID" \
   --skip-query-validation true --disabled true \
-  --description "No lab PC backup heartbeat in 36 hours" -o none
+  --description "No lab PC backup heartbeat in 48 hours" -o none
 
 # App availability: any 5xx in 15 min, and health check below 100%.
 az monitor metrics alert create -g "$APP_RG" -n "${APP}-http5xx" \

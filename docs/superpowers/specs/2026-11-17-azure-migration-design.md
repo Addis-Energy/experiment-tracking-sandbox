@@ -223,7 +223,7 @@ No data needs re-entering. The rehearsal runs this once.
 ### 5.10 Alerts
 
 Each alert emails Mat and the second owner.
-- **Backups:** an alert if no fresh lab PC dump has appeared in about 36 hours. `backup.ps1` only writes FAILED to a log, the same pattern that once left `update.ps1` ten days stale. *My call:* the lab PC posts a heartbeat after each successful dump, and an alert fires if it goes quiet.
+- **Backups:** an alert if no fresh lab PC dump has appeared in 48 hours (as built; Azure log alerts accept 24 h or 48 h windows, not 36 h, and 24 h would false-alarm on a late backup). `backup.ps1` only writes FAILED to a log, the same pattern that once left `update.ps1` ten days stale. *My call:* the lab PC posts a heartbeat after each successful dump, and an alert fires if it goes quiet.
 - **The app:** an availability alert on the App Service.
 - **Cost:** a monthly budget alert on the Pay-As-You-Go subscription.
 
@@ -301,5 +301,5 @@ The portal wizard defaulted to General Purpose D4ds_v5 with HA and Premium SSD v
    - Then the custom domain and an App Service Managed Certificate (SNI).
    - Firebase authorized domains: `data.addisenergy.com` and the default host.
 5. Michael Alexander as a second subscription Owner; budget alert at about $120/month; optionally a CanNotDelete lock on the resource group.
-6. Mat needs admin on the transferred repo (GitHub left him with write access). Then the OIDC credential for `repo:Addis-Energy/experiment-tracking-sandbox:ref:refs/heads/main`, the repo secrets and variables, and the first deploy.
+6. Mat needs admin on the transferred repo (GitHub left him with write access). Then the OIDC credential, whose subject is the repo's immutable form `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>:ref:refs/heads/main` (read from `gh api repos/.../actions/oidc/customization/sub`; the name-only form is rejected). Then the repo secrets and variables, and the first deploy.
 7. Rehearsal the week of 2026-11-30; switch Thursday 2026-12-03; fallback 2026-12-10.

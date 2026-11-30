@@ -13,8 +13,21 @@ Conventions:
 
 ## 0. Setup used by every section
 
+Run this block in **every new Git Bash window**.
+
 ```bash
-cp scripts/azure/azure.env.example scripts/azure/azure.env   # untracked; the example has the real names, fill in only ADMIN_IP, HQ_IP, ALERT_EMAILS
+# Git Bash rewrites arguments that look like paths (/subscriptions/...) into
+# Windows paths, which breaks az commands that take resource IDs (role
+# assignments, provision.sh, R1.9). Turn that off for this window.
+export MSYS_NO_PATHCONV=1
+# firewall-rule commands use the current CLI form (--server-name = server,
+# --name = rule). Azure CLI 2.80 and older only know the old form and the
+# scripts stop with "run: az upgrade". Upgrade once per machine.
+az postgres flexible-server firewall-rule create -h | grep -q -- --server-name ||
+  echo "Azure CLI too old: run az upgrade"
+# First time only: create the local file (untracked; the example has the real
+# names, fill in only ADMIN_IP, HQ_IP, ALERT_EMAILS). Never overwrites it.
+[ -f scripts/azure/azure.env ] || cp scripts/azure/azure.env.example scripts/azure/azure.env
 source <(tr -d '\r' < scripts/azure/azure.env)   # strip CRs (Windows editors)
 export PGHOST="$PG.postgres.database.azure.com"
 export PGSSLMODE=require
@@ -140,10 +153,22 @@ private endpoints) are not changed by the script.
    CLIENT_ID="$(az ad app create --display-name experiment-tracker-deploy \
      --query appId -o tsv | tr -d '\r')"
    SP_ID="$(az ad sp create --id "$CLIENT_ID" --query id -o tsv | tr -d '\r')"
+   # Build the subject from what GitHub actually puts in the token; never type
+   # it from the repo name. This repo uses GitHub's immutable subject, so the
+   # prefix carries owner and repo IDs:
+   #   repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>
+   # A name-only subject (repo:Addis-Energy/experiment-tracking-sandbox:...) is
+   # rejected at azure/login.
+   SUB_API="repos/$GH_REPO_PATH/actions/oidc/customization/sub"
+   gh api "$SUB_API"   # shows use_default, use_immutable_subject, sub_claim_prefix
+   [ "$(gh api "$SUB_API" --jq .use_default)" = true ] ||
+     { echo "custom OIDC claims in use: build the subject from include_claim_keys"; false; }
+   GH_SUB="$(gh api "$SUB_API" --jq .sub_claim_prefix | tr -d '\r'):ref:refs/heads/main"
+   echo "$GH_SUB"
    az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
-     \"name\": \"github-main\",
+     \"name\": \"github-main-ids\",
      \"issuer\": \"https://token.actions.githubusercontent.com\",
-     \"subject\": \"repo:$GH_REPO_PATH:ref:refs/heads/main\",
+     \"subject\": \"$GH_SUB\",
      \"audiences\": [\"api://AzureADTokenExchange\"]}"
    # Contributor on BOTH groups: the app group for the deploy, the DB group for
    # the temporary firewall rule around migrations.
@@ -175,13 +200,27 @@ private endpoints) are not changed by the script.
    Expected: 10 secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
    `AZURE_SUBSCRIPTION_ID`, `AZURE_DATABASE_URL`, six `VITE_FIREBASE_*`) and 4
    variables (`AZURE_APP_RG`, `AZURE_DB_RG`, `AZURE_APP`, `AZURE_PG_SERVER`).
-   If this fails: the role assignment can take a few minutes to apply; a login
-   error in the workflow usually means the federated subject does not match the
-   repo path exactly. An authorization error on the firewall step means the
-   Contributor assignment on the DB group is missing.
+   Expected from the `echo "$GH_SUB"` line:
+   `repo:Addis-Energy@308372251/experiment-tracking-sandbox@1183366203:ref:refs/heads/main`.
+   This org emits the immutable-ID subject (owner ID 308372251, repo ID
+   1183366203). The live credential with that subject is **`github-main-ids`**,
+   added 2026-11-30. A name-only `github-main` credential, if one exists, is never
+   matched and can be deleted.
+
+   If this fails:
+   - **`AADSTS700213: No matching federated identity record found`** at
+     `azure/login`: the credential's subject differs from the token's. The error
+     prints the token's subject; compare it with
+     `az ad app federated-credential list --id "$CLIENT_ID" --query "[].{name:name,subject:subject}"`
+     and add a credential with exactly that subject.
+   - **`the following arguments are required: --server-name/-s`** on the firewall
+     step: the workflow is using the old CLI argument form (`--name <server>
+     --rule-name <rule>`). The current form is `--server-name <server> --name <rule>`.
+   - An authorization error on the firewall step means the Contributor assignment
+     on the DB group is missing. Role assignments can take a few minutes to apply.
 3. Check the firewall:
    ```bash
-   az postgres flexible-server firewall-rule list -g "$DB_RG" -n "$PG" -o table
+   az postgres flexible-server firewall-rule list -g "$DB_RG" --server-name "$PG" -o table
    ```
    Expected: `app-outbound-*` rules (one per App Service outbound IP), the admin IP and
    the HQ IP. No `0.0.0.0` / "Allow Azure services" rule.
@@ -205,9 +244,10 @@ private endpoints) are not changed by the script.
    `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_DATABASE_URL`
    and the six `VITE_FIREBASE_*` must be set, plus repo variables `AZURE_APP_RG`,
    `AZURE_DB_RG`, `AZURE_APP`, `AZURE_PG_SERVER` (step 2b).
-   If this fails: the GitHub federated credential subject must be exactly
-   `repo:<org>/<repo>:ref:refs/heads/main` (the repo must already be in the Addis
-   org). The very first deploy needs the empty-schema restore below first, so a
+   If this fails: the federated credential subject must equal the token's
+   subject exactly, which here is the immutable form
+   `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>:ref:refs/heads/main`
+   (step 2b reads it from GitHub). The very first deploy needs the empty-schema restore below first, so a
    migration failure here before step R1.3 is expected; rerun after the restore.
 
 ### R1.1 Dump the lab PC
@@ -714,8 +754,8 @@ by 2026-12-02. Rehearsal timings tell you how long the freeze will be.
    az monitor scheduled-query show -g "$APP_RG" -n labpc-backup-heartbeat \
      --query enabled
    ```
-   Expected: `true`. If tonight's backup does not send a heartbeat, the alert fires
-   within 36 hours.
+   Expected: `true`. If backups stop sending heartbeats, the alert fires within
+   48 hours of the last one (Azure's smallest window above 24 hours).
 7. **Announce** the new URL, and how to request database access (message Mat; R5).
    Nobody has a database login on day one unless they asked beforehand.
 8. **Leave the lab PC service installed but stopped and disabled** (step 2). It is
