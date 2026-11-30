@@ -15,6 +15,7 @@ vi.mock('@/api/bulkUploads', () => ({
     uploadScalarResults: vi.fn(),
     uploadNewExperiments: vi.fn(),
     uploadTimepointModifications: vi.fn(),
+    uploadExperimentDescriptions: vi.fn(),
     uploadRockInventory: vi.fn(),
     uploadChemicalInventory: vi.fn(),
     uploadElementalComposition: vi.fn(),
@@ -97,11 +98,38 @@ describe('BulkUploadsPage — layout (issue #74)', () => {
     expect(screen.queryByText('Chemical Inventory')).toBeNull()
     expect(screen.queryByText('Sample Chemical Composition')).toBeNull()
     expect(screen.queryByText('pXRF Readings')).toBeNull()
+    expect(screen.queryByText('Experiment Descriptions')).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: /Less-used uploads/i }))
 
     expect(screen.getByText('Solution Chemistry')).toBeInTheDocument()
     expect(screen.getByText('pXRF Readings')).toBeInTheDocument()
+    expect(screen.getByText('Experiment Descriptions')).toBeInTheDocument()
+  })
+})
+
+describe('BulkUploadsPage — experiment descriptions upload', () => {
+  it('sends the replace flag the checkbox shows', async () => {
+    const { bulkUploadsApi } = await import('@/api/bulkUploads')
+    const upload = vi.mocked(bulkUploadsApi.uploadExperimentDescriptions)
+    upload.mockResolvedValue({
+      created: 1, updated: 0, skipped: 0, errors: [], warnings: [], feedbacks: [],
+      message: 'Experiment Descriptions: 1 created, 0 updated, 0 skipped',
+    })
+    render(<BulkUploadsPage />, { wrapper })
+
+    await userEvent.click(screen.getByRole('button', { name: /Less-used uploads/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Experiment Descriptions/ }))
+    const fileInput = () =>
+      (screen.getByRole('button', { name: /Experiment Descriptions/ }).parentElement as HTMLElement)
+        .querySelector('input[type="file"]') as HTMLInputElement
+
+    await userEvent.upload(fileInput(), new File(['x'], 'desc.csv', { type: 'text/csv' }))
+    expect(upload).toHaveBeenLastCalledWith(expect.any(File), false)
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /Replace existing descriptions/ }))
+    await userEvent.upload(fileInput(), new File(['y'], 'desc2.csv', { type: 'text/csv' }))
+    expect(upload).toHaveBeenLastCalledWith(expect.any(File), true)
   })
 })
 

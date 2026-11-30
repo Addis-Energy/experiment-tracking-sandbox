@@ -160,6 +160,39 @@ function IcpOverwriteToggle({
   )
 }
 
+// ─── Experiment Descriptions replace toggle ──────────────────────────────────
+function DescriptionOverwriteToggle({
+  checked,
+  onChange,
+}: {
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center gap-2 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          className="w-3.5 h-3.5 rounded accent-red-500"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span className="text-xs text-ink-secondary">Replace existing descriptions</span>
+      </label>
+      {checked ? (
+        <p className="text-xs text-amber-400 leading-relaxed pl-5">
+          Existing descriptions for experiments in this file will be replaced with the text
+          from this upload. The old text is kept in the audit log.
+        </p>
+      ) : (
+        <p className="text-xs text-ink-muted leading-relaxed pl-5">
+          Experiments that already have a description are skipped.
+        </p>
+      )}
+    </div>
+  )
+}
+
 // ─── Bulk experiment deletion (issue #109 Phase 1) ───────────────────────────
 
 /** Thrown when the researcher dismisses the browser confirmation, so the
@@ -198,6 +231,7 @@ export function BulkUploadsPage() {
   const [xrdMode, setXrdMode] = useState<XrdMode>('sample')
   const [xrdOverwrite, setXrdOverwrite] = useState(false)
   const [icpOverwrite, setIcpOverwrite] = useState(false)
+  const [descOverwrite, setDescOverwrite] = useState(false)
   const [showInactive, setShowInactive] = useState(false)
   const { error: toastError } = useToast()
 
@@ -357,6 +391,27 @@ export function BulkUploadsPage() {
                 templateType="timepoint-modifications"
                 isOpen={isOpen('timepoint-modifications')}
                 onToggle={() => toggle('timepoint-modifications')}
+              />
+
+              {/* 8b — Experiment Descriptions */}
+              <UploadRow
+                id="experiment-descriptions"
+                title="Experiment Descriptions"
+                description="Bulk-add or replace each experiment's description note"
+                helpText="Required columns: experiment_id, description (one row per experiment). A blank description skips the row; nothing is deleted. Any row error (unknown or ambiguous ID) discards the whole file."
+                accept=".xlsx,.xls,.csv"
+                uploadFn={(file) => bulkUploadsApi.uploadExperimentDescriptions(file, descOverwrite)}
+                templateType="experiment-descriptions"
+                topContent={
+                  <DescriptionOverwriteToggle checked={descOverwrite} onChange={setDescOverwrite} />
+                }
+                skippedMessage={
+                  !descOverwrite
+                    ? "Some rows were skipped because the experiment already has a description or the cell was blank. Tick 'Replace existing descriptions' to replace existing ones."
+                    : undefined
+                }
+                isOpen={isOpen('experiment-descriptions')}
+                onToggle={() => toggle('experiment-descriptions')}
               />
 
               {/* 9 — Rock Inventory */}
