@@ -668,6 +668,70 @@ def test_timepoint_modifications_dry_run_rolls_back(client, db_session):
     mock_commit.assert_not_called()
 
 
+_DESC_MODULE = "backend.services.bulk_uploads.experiment_descriptions"
+
+
+def _fake_descriptions_module(return_value):
+    mock_svc = MagicMock()
+    mock_svc.bulk_set_from_bytes.return_value = return_value
+    fake_mod = MagicMock()
+    fake_mod.ExperimentDescriptionsService = mock_svc
+    return fake_mod, mock_svc
+
+
+def test_experiment_descriptions_returns_upload_response_shape(client):
+    fake_mod, _ = _fake_descriptions_module((2, 1, 1, [], []))
+    with patch.dict(sys.modules, {_DESC_MODULE: fake_mod}):
+        resp = client.post(
+            "/api/bulk-uploads/experiment-descriptions",
+            files={"file": ("desc.xlsx", io.BytesIO(b"fake"), "application/vnd.ms-excel")},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    _assert_upload_shape(body)
+    assert (body["created"], body["updated"], body["skipped"]) == (2, 1, 1)
+    assert "Experiment Descriptions" in body["message"]
+
+
+def test_experiment_descriptions_passes_overwrite_and_uploader(client):
+    fake_mod, mock_svc = _fake_descriptions_module((0, 1, 0, [], []))
+    with patch.dict(sys.modules, {_DESC_MODULE: fake_mod}):
+        resp = client.post(
+            "/api/bulk-uploads/experiment-descriptions",
+            files={"file": ("desc.xlsx", io.BytesIO(b"fake"), "application/vnd.ms-excel")},
+            data={"overwrite_existing": "true"},
+        )
+    assert resp.status_code == 200
+    _, kwargs = mock_svc.bulk_set_from_bytes.call_args
+    assert kwargs["overwrite_existing"] is True
+    assert kwargs["uploaded_by"] == "test@addisenergy.com"
+
+
+def test_experiment_descriptions_dry_run_rolls_back(client, db_session):
+    fake_mod, _ = _fake_descriptions_module((3, 0, 0, [], []))
+    with patch.dict(sys.modules, {_DESC_MODULE: fake_mod}), \
+            patch.object(db_session, "commit") as mock_commit, \
+            patch.object(db_session, "rollback") as mock_rollback:
+        resp = client.post(
+            "/api/bulk-uploads/experiment-descriptions",
+            files={"file": ("desc.xlsx", io.BytesIO(b"fake"), "application/vnd.ms-excel")},
+            data={"dry_run": "true"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["dry_run"] is True
+    mock_rollback.assert_called_once()
+    mock_commit.assert_not_called()
+
+
+def test_experiment_descriptions_template_columns(client):
+    import openpyxl
+    resp = client.get("/api/bulk-uploads/templates/experiment-descriptions")
+    assert resp.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+    assert [c.value for c in wb.worksheets[0][1]] == ["experiment_id", "description"]
+    assert "INSTRUCTIONS" in wb.sheetnames
+
+
 def test_rock_inventory_returns_upload_response_shape(client):
     mock_svc = MagicMock()
     mock_svc.bulk_upsert_samples.return_value = (2, 1, 0, 0, [], [])
@@ -960,6 +1024,7 @@ def test_experiment_status_dry_run_rolls_back(client, db_session):
     "/api/bulk-uploads/new-experiments",
     "/api/bulk-uploads/xrd-mineralogy",
     "/api/bulk-uploads/timepoint-modifications",
+    "/api/bulk-uploads/experiment-descriptions",
     "/api/bulk-uploads/rock-inventory",
     "/api/bulk-uploads/chemical-inventory",
     "/api/bulk-uploads/elemental-composition",
@@ -1021,6 +1086,7 @@ _TEMPLATE_TYPES = [
     "elemental-composition",
     "experiment-status",
     "timepoint-modifications",
+    "experiment-descriptions",
     "xrd-mineralogy",
 ]
 

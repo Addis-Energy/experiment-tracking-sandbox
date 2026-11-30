@@ -481,6 +481,37 @@ under "Not found").
 
 ---
 
+## 14 — Experiment Descriptions
+
+**Endpoint:** `POST /api/bulk-uploads/experiment-descriptions`
+**Template:** available
+**Where:** under *Less-used uploads*, below Timepoint Modifications
+
+Sets the **description** of many experiments at once. This is the summary shown on the
+experiment's page and in the Experiments list. Each experiment has at most one.
+
+| Column | Required | Notes |
+|--------|----------|-------|
+| experiment_id | ✓ | Must match an existing experiment. Case, symbols and zero padding are ignored (`hpht-1` finds `HPHT_001`); an ID that matches more than one experiment is an error naming them. Also accepted: `Experiment ID` |
+| description | ✓ | The description text. Also accepted: `Description`, `Description Note`, `Experiment Description`, `Note` |
+
+**Replace existing descriptions** (checkbox on the row, off by default):
+- **Off:** an experiment that already has a description is skipped and left as it is.
+- **On:** the existing description's text is replaced with the file's text and the note
+  is signed with your account. The old text and its author are kept in the audit log.
+  A row whose text is identical to what is stored is skipped as "unchanged".
+
+Validation rules:
+- A blank description skips the row. An upload **never deletes** a description.
+- A file that lists the same experiment twice (in any spelling) is rejected and nothing
+  is written. Keep one row per experiment.
+- Any row error (unknown or ambiguous experiment ID, or a description with no ID) means
+  nothing from the file is written. Fix the rows and re-upload.
+
+An audit log entry (`ModificationsLog`) is written for every created or replaced description.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |

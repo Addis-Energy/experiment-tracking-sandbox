@@ -983,6 +983,7 @@ POST /api/bulk-uploads/experiment-deletion   file=<xlsx with experiment_id colum
 | POST | `/api/bulk-uploads/icp-oes` | Import raw ICP-OES instrument CSV. Response `touched` lists the experiments and days written to (issue #162). |
 | POST | `/api/bulk-uploads/xrd-mineralogy` | Unified XRD upload — auto-detects Aeris or ActLabs format. |
 | POST | `/api/bulk-uploads/timepoint-modifications` | Bulk-add `modification` notes to result timepoints (one slot per uploader). Writes audit log (`modified_table='experiment_notes'`). |
+| POST | `/api/bulk-uploads/experiment-descriptions` | Set each listed experiment's `description` note (columns `experiment_id`, `description`). Form: `overwrite_existing` (default false: an experiment that already has a description is skipped; true replaces its text in place and re-signs it to the uploader), `dry_run`. A blank description skips the row and never deletes. A file listing one experiment twice is rejected. Any row error rolls back the whole file. Writes audit log (`modified_table='experiment_notes'`, `create`/`update`). |
 | POST | `/api/bulk-uploads/rock-inventory` | Create/update `SampleInfo` records. Normalises sample IDs to uppercase, no underscores. |
 | POST | `/api/bulk-uploads/chemical-inventory` | Create/update `Compound` (reagent) records. |
 | POST | `/api/bulk-uploads/elemental-composition` | Import wide-format elemental composition into `ElementalAnalysis`. Query param: `default_unit` (auto-creates unknown analytes). |
@@ -990,7 +991,7 @@ POST /api/bulk-uploads/experiment-deletion   file=<xlsx with experiment_id colum
 | POST | `/api/bulk-uploads/experiment-status` | Per-row status/date/reactor update. HPHT/Core Flood rows set to ONGOING with a reactor_number auto-complete an older occupant in the same reactor (date-gated); no blanket "complete unlisted HPHT" behavior. |
 | POST | `/api/bulk-uploads/pxrf` | Import pXRF readings from instrument export. |
 | POST | `/api/bulk-uploads/experiment-deletion` | **Hard-deletes** every experiment in the file's `experiment_id` column. **403 for anyone but `mhearl@addisenergy.com`** (see below). |
-| GET | `/api/bulk-uploads/templates/{upload_type}` | Download Excel template. `upload_type`: `scalar-results`, `new-experiments`, `xrd-mineralogy`, `timepoint-modifications`, `rock-inventory`, `chemical-inventory`, `elemental-composition`, `experiment-status`, `experiment-deletion`. Returns 404 for types with no template. |
+| GET | `/api/bulk-uploads/templates/{upload_type}` | Download Excel template. `upload_type`: `scalar-results`, `new-experiments`, `xrd-mineralogy`, `timepoint-modifications`, `experiment-descriptions`, `rock-inventory`, `chemical-inventory`, `elemental-composition`, `experiment-status`, `experiment-deletion`. Returns 404 for types with no template. |
 | GET | `/api/experiments/next-ids` | Returns `{"HPHT": N, "Serum": N, "CF": N, "Autoclave": N}` — next experiment number per type, from the same prefix table as `/next-id` (`HPHT`, `SERUM`, `CF`, `AUTOCLAVE`). Used by New Experiments card. Requires auth. |
 
 ## Core floods

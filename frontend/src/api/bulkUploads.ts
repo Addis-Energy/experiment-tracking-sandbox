@@ -109,6 +109,7 @@ export type TemplateType =
   | 'scalar-results'
   | 'xrd-mineralogy'
   | 'timepoint-modifications'
+  | 'experiment-descriptions'
   | 'rock-inventory'
   | 'chemical-inventory'
   | 'elemental-composition'
@@ -166,6 +167,14 @@ export const bulkUploadsApi = {
   // Card 6 — Timepoint Modifications
   uploadTimepointModifications: (file: File) =>
     post<BulkUploadResult>('/bulk-uploads/timepoint-modifications', fileForm(file)),
+
+  // Experiment Descriptions — one 'description' note per experiment; existing
+  // descriptions are replaced only when overwriteExisting is true.
+  uploadExperimentDescriptions: (file: File, overwriteExisting: boolean) => {
+    const fd = fileForm(file)
+    fd.append('overwrite_existing', overwriteExisting ? 'true' : 'false')
+    return post<BulkUploadResult>('/bulk-uploads/experiment-descriptions', fd)
+  },
 
   // Card 7 — Rock Inventory
   uploadRockInventory: (file: File) =>
