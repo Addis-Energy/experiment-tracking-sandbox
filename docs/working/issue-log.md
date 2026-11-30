@@ -3315,3 +3315,4 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Files changed:** `scripts/azure/provision.sh`, `docs/deployment/AZURE_RUNBOOK.md`, `docs/superpowers/specs/2026-11-17-azure-migration-design.md`
 - **Tests added:** no — verified against Azure (alert created with a 2-day window, disabled)
 - **Decision logged:** no (window choice recorded in the spec §5.10)
+- **Follow-up (2026-11-30, same PR):** Runbook Section 0 now starts with `export MSYS_NO_PATHCONV=1`. Mat hit Git Bash rewriting `/subscriptions/...` resource IDs into Windows paths on an az command. The `cp` of `azure.env.example` now runs only if `azure.env` is missing, because re-running Section 0 in a new window would otherwise wipe the filled-in IPs and email.

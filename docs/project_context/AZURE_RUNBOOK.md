@@ -13,8 +13,16 @@ Conventions:
 
 ## 0. Setup used by every section
 
+Run this block in **every new Git Bash window**.
+
 ```bash
-cp scripts/azure/azure.env.example scripts/azure/azure.env   # untracked; the example has the real names, fill in only ADMIN_IP, HQ_IP, ALERT_EMAILS
+# Git Bash rewrites arguments that look like paths (/subscriptions/...) into
+# Windows paths, which breaks az commands that take resource IDs (role
+# assignments, provision.sh, R1.9). Turn that off for this window.
+export MSYS_NO_PATHCONV=1
+# First time only: create the local file (untracked; the example has the real
+# names, fill in only ADMIN_IP, HQ_IP, ALERT_EMAILS). Never overwrites it.
+[ -f scripts/azure/azure.env ] || cp scripts/azure/azure.env.example scripts/azure/azure.env
 source <(tr -d '\r' < scripts/azure/azure.env)   # strip CRs (Windows editors)
 export PGHOST="$PG.postgres.database.azure.com"
 export PGSSLMODE=require
