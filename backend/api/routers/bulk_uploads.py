@@ -558,6 +558,36 @@ async def upload_timepoint_modifications(
     )
 
 
+@router.post("/experiment-descriptions", response_model=UploadResponse)
+async def upload_experiment_descriptions(
+    file: UploadFile = File(...),
+    overwrite_existing: bool = Form(False),
+    dry_run: bool = Form(False),
+    db: Session = Depends(get_db),
+    current_user: FirebaseUser = Depends(verify_firebase_token),
+) -> UploadResponse:
+    """Bulk-set each experiment's 'description' note (existing ones replaced only when overwrite_existing)."""
+    from backend.services.bulk_uploads.experiment_descriptions import ExperimentDescriptionsService  # noqa: PLC0415
+    file_bytes = await file.read()
+    try:
+        created, updated, skipped, errors, feedbacks = ExperimentDescriptionsService.bulk_set_from_bytes(
+            db, file_bytes,
+            overwrite_existing=overwrite_existing,
+            uploaded_by=current_user.email,
+        )
+        _finalize_write(db, dry_run, had_errors=bool(errors))
+    except Exception as exc:
+        return _upload_failed(db, "experiment_descriptions_upload_failed", exc)
+    return UploadResponse(
+        created=created, updated=updated, skipped=skipped, errors=errors,
+        feedbacks=feedbacks,
+        message=_finalize_message(
+            f"Experiment Descriptions: {created} created, {updated} updated, {skipped} skipped", dry_run,
+        ),
+        dry_run=dry_run,
+    )
+
+
 @router.post("/rock-inventory", response_model=UploadResponse)
 async def upload_rock_inventory(
     file: UploadFile = File(...),
@@ -933,6 +963,25 @@ def _get_template_bytes(upload_type: str, mode: Optional[str] = None) -> bytes:
     if upload_type == "timepoint-modifications":
         from backend.services.bulk_uploads.timepoint_modifications import TimepointModificationsService  # noqa: PLC0415
         return TimepointModificationsService.generate_template_bytes()
+
+    if upload_type == "experiment-descriptions":
+        return _simple_template(
+            headers=["experiment_id", "description"],
+            required={"experiment_id", "description"},
+            example_row=["HPHT_001", "Olivine + 0.1 M NiCl2, 200 °C, 3 MPa N2"],
+            min_width=28,
+            instructions=[
+                ("Column", "Notes"),
+                ("experiment_id", "Required. Experiment identifier (e.g. HPHT_001). Must exist in the database."),
+                ("description", "Required. The experiment's description note (the summary shown on its page)."),
+                ("", ""),
+                ("Existing descriptions", "Skipped unless 'Replace existing descriptions' is ticked on the upload "
+                                          "page. Replacing keeps the old text in the audit log."),
+                ("Blank description", "Skips the row. An upload never deletes a description."),
+                ("One row per experiment", "A file that lists the same experiment twice is rejected."),
+                ("Errors", "Any row error (unknown or ambiguous experiment_id) discards the whole file."),
+            ],
+        )
 
     if upload_type == "scalar-results":
         return _simple_template(
