@@ -22,6 +22,7 @@ Auth: All endpoints require `Authorization: Bearer <firebase-id-token>` header.
 | GET | `/api/experiments/{experiment_id}/replicate-group` | The lettered replicate set (parent + members) this experiment belongs to |
 | GET | `/api/experiments/groups/{base_id}` | Replicate group detail addressed by base-ID string (not an experiment row) — members, shared/divergent conditions, additives summary |
 | GET | `/api/experiments/groups/{base_id}/rollup` | Cross-replicate rollup for the group, addressed by base-ID string; same shape as `/rollup` above |
+| GET | `/api/experiments/groups/{base_id}/runs` | Sequential serum vial runs per letter with cumulative days and H₂, from `v_serum_run_samples`. See below. |
 | PUT | `/api/experiments/groups/{base_id}/h2-background` | Link the group to a serum H₂ background (issue #144). See below. |
 | DELETE | `/api/experiments/groups/{base_id}/h2-background` | Clear the group's H₂ background link (204). See below. |
 | GET | `/api/experiments/groups/{base_id}/h2-background/rollup` | Background-adjusted H₂ rollup per bucket from `v_results_h2_bkg_adjusted_rollup`. See below. |
@@ -366,6 +367,30 @@ Cross-replicate rollup for the group, addressed the same way as the detail endpo
 - `404 Not Found` — same rule as the detail endpoint above.
 
 **Compatibility note:** `GET /{experiment_id}/replicate-group` and `GET /{experiment_id}/rollup` are unchanged (byte-identical responses) — both are now thin wrappers delegating to the same group resolver used by the two endpoints above.
+
+### GET /api/experiments/groups/{base_id}/runs
+
+Sequential serum vial runs of the group (2026-12-01), from `v_serum_run_samples`: one row per primary result of each letter's run chain (root vial `SERUM_X_004b-t7`, then `004b-2-t2`, `004b-3-t5`), with cumulative days and running H₂ sums. Ordered by `replicate_label`, `cumulative_time_post_reaction_days`, `result_id`. Math is in `docs/CALCULATIONS.md` ("Serum run values").
+
+**Auth:** Required (Firebase token)
+
+**Response `200`:** `list[SerumRunSampleResponse]`; `[]` when no letter of the group has a chain of two or more runs (destructively sampled `a-t4`, `a-t7` vials are not a chain).
+```json
+[
+  {
+    "result_id": 1201, "experiment_id": "SERUM_X_004b-2-t2", "base_experiment_id": "SERUM_X_004",
+    "replicate_label": "b", "chain_root_id": "SERUM_X_004b-t7", "run_number": 2,
+    "time_post_reaction_days": 2.0, "cumulative_time_post_reaction_days": 9.0,
+    "sample_date": "2026-11-18T00:00:00-05:00", "h2_concentration": 812.0,
+    "h2_micromoles": 7.5, "h2_grams_per_ton_yield": 7.47, "final_ph": 9.1,
+    "cumulative_h2_micromoles": 17.5, "cumulative_h2_grams_per_ton": 17.40
+  }
+]
+```
+`run_number` is the `-N` of the ID (1 for the root vial). `time_post_reaction_days` is the run's own duration; `cumulative_time_post_reaction_days` sums the durations along the chain. Every float field and `sample_date` may be `null`; a `null` per-run H₂ adds 0 to the cumulative columns.
+
+**Errors:**
+- `404 Not Found` — same rule as the group detail endpoint.
 
 ### POST /api/experiments/replicates
 

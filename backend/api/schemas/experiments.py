@@ -330,6 +330,26 @@ class H2BackgroundRollupResponse(BaseModel):
     below_background: Optional[bool] = None
 
 
+class SerumRunSampleResponse(BaseModel):
+    """One row of v_serum_run_samples: a primary result of a lettered serum
+    vial run chain, with the chain's running H2 sums (GET /groups/{base_id}/runs)."""
+    result_id: int
+    experiment_id: str
+    base_experiment_id: str
+    replicate_label: str
+    chain_root_id: str
+    run_number: int
+    time_post_reaction_days: Optional[float] = None
+    cumulative_time_post_reaction_days: Optional[float] = None
+    sample_date: Optional[datetime] = None
+    h2_concentration: Optional[float] = None
+    h2_micromoles: Optional[float] = None
+    h2_grams_per_ton_yield: Optional[float] = None
+    final_ph: Optional[float] = None
+    cumulative_h2_micromoles: Optional[float] = None
+    cumulative_h2_grams_per_ton: Optional[float] = None
+
+
 class ReplicateGroupDetailResponse(BaseModel):
     """Response for GET /api/experiments/groups/{base_id}.
 
