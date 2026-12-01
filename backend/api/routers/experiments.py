@@ -56,6 +56,7 @@ from backend.services.experiment_deletion import (
     DeleteImpact, collect_delete_impact, delete_experiment_cascade,
 )
 from backend.services.denormalized_ids import sync_denormalized_experiment_id
+from backend.services.result_merge_utils import update_cumulative_times_for_chain
 from backend.services.workdays import LAB_TZ
 
 log = structlog.get_logger(__name__)
@@ -1700,6 +1701,12 @@ def update_experiment(
                         count=backlinked,
                         user=current_user.uid,
                     )
+            # A rename can move a run in its chain (SERUM_004b-t2 -> 004b-2-t2
+            # makes it run 2 and run 3's parent), so the series' cumulative
+            # times are recomputed. Flush first: relationship assignments only
+            # reach parent_experiment_fk at flush, and the walk reads the FK.
+            db.flush()
+            update_cumulative_times_for_chain(db, exp.id)
             # Point every denormalized experiment_id copy at the new name. One
             # definition of the fan-out lives in backend/services/denormalized_ids.py
             # so this path and the bulk-upload rename path cannot drift apart again

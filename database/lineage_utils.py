@@ -133,6 +133,98 @@ def find_replicate_group_parent(db: Session, base_id: str):
     return None
 
 
+def _letter_rows(db: Session, base_id: str, letter: str) -> list:
+    """Every experiment of one replicate letter, pending or persisted.
+
+    Returns ``(experiment, derivation_num, treatment_variant)`` triples, parsed
+    from each row's current ``experiment_id`` (a pending row's lineage columns
+    may not be set yet, and a renamed row's are stale until recomputed).
+    """
+    from .models import Experiment
+
+    seen = {}
+    for obj in db.new:
+        if isinstance(obj, Experiment) and obj.experiment_id:
+            seen[id(obj)] = obj
+    for obj in db.query(Experiment).filter(
+        Experiment.base_experiment_id == base_id,
+        Experiment.replicate_label == letter,
+    ):
+        seen[id(obj)] = obj
+
+    rows = []
+    for obj in seen.values():
+        o_base, o_seq, o_treat, o_letter = parse_experiment_id(obj.experiment_id)
+        if o_base == base_id and o_letter == letter:
+            rows.append((obj, o_seq, o_treat))
+    return rows
+
+
+def _earliest(experiments: list):
+    """The earliest-dated experiment, lowest id on a tie (pending rows last)."""
+    from datetime import date, datetime
+
+    def key(exp):
+        d = exp.date
+        if isinstance(d, datetime):
+            d = d.date()
+        return (d is None, d or date.max, exp.id is None, exp.id or 0)
+
+    return min(experiments, key=key) if experiments else None
+
+
+def find_letter_run_parent(db: Session, base_id: str, letter: str, derivation_num: int, exclude=None):
+    """Parent of a lettered sequential run (e.g. ``SERUM_004b-3-t5``), or None.
+
+    A serum vial decrimped and recrimped with a fresh septum is a new run of
+    its letter, written ``<stem><letter>-<N>[-t<days>]``. Like an HPHT segment,
+    run N links to the highest lower run ``-M`` (2 <= M < N) of the same
+    letter. Failing that, or for N in (0, 1), it links to the letter's root
+    vial: the bare ``<stem><letter>`` row first, then the earliest-dated
+    ``<stem><letter>-t<days>`` vial with no ``-N``. Treatment variants never
+    take part. ``exclude`` (the run itself) is never returned.
+    """
+    rows = [r for r in _letter_rows(db, base_id, letter) if r[0] is not exclude and r[2] is None]
+
+    if derivation_num is not None and derivation_num >= 2:
+        earlier = [r for r in rows if r[1] is not None and 2 <= r[1] < derivation_num]
+        if earlier:
+            best = max(r[1] for r in earlier)
+            return _earliest([r[0] for r in earlier if r[1] == best])
+
+    bare = _find_experiment_by_exact_spelling(db, f"{base_id}{letter}")
+    if bare is not None and bare is not exclude:
+        return bare
+
+    roots = [
+        r[0] for r in rows
+        if r[1] is None and split_timepoint_token(r[0].experiment_id.strip())[1] is not None
+    ]
+    return _earliest(roots)
+
+
+def relink_letter_runs(db: Session, base_id: str, letter: str) -> int:
+    """Recompute the parent of every sequential run of one replicate letter.
+
+    Called whenever a lettered row is created or renamed, because a new run or
+    root vial can change which row an existing run should chain to (run 3
+    created before run 2, or ``004b-t2`` renamed to ``004b-2-t2``). Only runs
+    with a ``-N`` and no treatment are touched. Returns how many changed.
+    """
+    changed = 0
+    for exp, seq, treat in _letter_rows(db, base_id, letter):
+        if seq is None or treat is not None:
+            continue
+        parent = find_letter_run_parent(db, base_id, letter, seq, exclude=exp)
+        if parent is None:
+            parent = find_replicate_group_parent(db, base_id)
+        parent = _reject_self_parent(exp, parent)
+        if exp.parent is not parent:
+            exp.parent = parent
+            changed += 1
+    return changed
+
+
 def get_or_find_parent_experiment(db: Session, experiment_id: str):
     """
     Find the parent experiment for a given experiment ID.
@@ -257,10 +349,13 @@ def update_experiment_lineage(db: Session, experiment):
           letter): this row IS a group parent. base_experiment_id = stem,
           parent_experiment_fk = NULL.
         - Replicate member (replicate_label set): base_experiment_id = stem. Parent:
-          a letter+sequential re-run with no treatment (e.g. SERUM_001a-2) resolves
-          to the lettered sibling (SERUM_001a) when it exists; otherwise (plain
-          replicate, treatment combo, or sibling missing) the group parent via
-          find_replicate_group_parent (bare stem, then -0, then -1).
+          a letter+sequential re-run with no treatment (e.g. SERUM_001a-3) chains
+          to the previous run of its letter, else the letter's root vial (see
+          find_letter_run_parent; 2026-12-01, was "the lettered sibling" under
+          P5); otherwise (plain replicate, treatment combo, or no letter row) the
+          group parent via find_replicate_group_parent (bare stem, then -0, -1).
+          Any lettered row without a treatment then re-links its letter's runs
+          (relink_letter_runs), so insert order and renames converge.
         - Everything else (sequential >= 2, treatment variants): unchanged existing
           behavior via get_or_find_parent_experiment.
     """
@@ -301,11 +396,13 @@ def update_experiment_lineage(db: Session, experiment):
     if replicate_label is not None:
         parent = None
         if derivation_num is not None and treatment_variant is None:
-            # P5 (issue #70): a sequential re-run of a lettered replicate
-            # (e.g. SERUM_001a-2) links to the lettered sibling (SERUM_001a).
-            # Any -N links to the letter itself (a-3 -> a, not a-2). Treatment
+            # A sequential re-run of a lettered replicate (a serum vial
+            # recrimped with a fresh septum) chains to the previous run of its
+            # letter, else the letter's root vial (2026-12-01). Treatment
             # combos are excluded and keep the group-parent link below.
-            parent = _find_experiment_by_exact_spelling(db, f"{base_id}{replicate_label}")
+            parent = find_letter_run_parent(
+                db, base_id, replicate_label, derivation_num, exclude=experiment,
+            )
         if parent is None:
             # Plain replicate, or fallback when the lettered sibling doesn't
             # exist: pre-P5 group-parent resolution (bare stem, then -0, -1).
@@ -315,6 +412,8 @@ def update_experiment_lineage(db: Session, experiment):
         # (no primary key yet) — see _find_experiment_by_exact_spelling.
         parent = _reject_self_parent(experiment, parent)
         experiment.parent = parent
+        if treatment_variant is None:
+            relink_letter_runs(db, base_id, replicate_label)
     else:
         parent = get_or_find_parent_experiment(db, experiment.experiment_id)
         parent = _reject_self_parent(experiment, parent)

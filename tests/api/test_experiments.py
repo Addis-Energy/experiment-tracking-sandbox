@@ -750,6 +750,41 @@ def test_patch_rename_sequential_derivation_not_blocked_by_parent_guard(client, 
     assert resp.json()["experiment_id"] == "SERUM_080-3"
 
 
+def test_patch_rename_into_run2_rechains_serum_runs(client, db_session):
+    """2026-12-01: SERUM_Dissolution_004b-t2 was entered without its run
+    number. Renaming it to -2-t2 makes it run 2: it chains to the root vial,
+    run 3 re-chains to it, and cumulative days become 7 / 9 / 14."""
+    from database.models.results import ExperimentalResults
+
+    root = _make_experiment(db_session, "SERUM_RUN_004b-t7", 9091)
+    second = _make_experiment(db_session, "SERUM_RUN_004b-t2", 9092)
+    third = _make_experiment(db_session, "SERUM_RUN_004b-3-t5", 9093)
+    results = {}
+    for exp, days in ((root, 7.0), (second, 2.0), (third, 5.0)):
+        r = ExperimentalResults(
+            experiment_fk=exp.id, time_post_reaction_days=days,
+            time_post_reaction_bucket_days=days, is_primary_timepoint_result=True,
+        )
+        db_session.add(r)
+        results[exp.id] = r
+    db_session.flush()
+
+    resp = client.patch(
+        "/api/experiments/SERUM_RUN_004b-t2", json={"experiment_id": "SERUM_RUN_004b-2-t2"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["parent_experiment_fk"] == root.id
+
+    db_session.expire_all()
+    third = db_session.get(Experiment, third.id)
+    assert third.parent_experiment_fk == second.id
+    cumulative = [
+        db_session.get(ExperimentalResults, results[e.id].id).cumulative_time_post_reaction_days
+        for e in (root, second, third)
+    ]
+    assert cumulative == [7.0, 9.0, 14.0]
+
+
 def test_patch_rename_to_parent_spelling_backlinks_orphans(client, db_session):
     """Renaming an unrelated experiment INTO a group-parent spelling must
     back-link any pre-existing orphaned lettered derivations of that stem."""
