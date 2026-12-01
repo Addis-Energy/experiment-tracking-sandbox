@@ -8,6 +8,7 @@ vi.mock('@/api/experiments', () => ({
   experimentsApi: {
     getGroup: vi.fn(),
     getGroupRollup: vi.fn(),
+    getGroupRuns: vi.fn(),
     getResults: vi.fn(),
     getGroupH2BackgroundRollup: vi.fn(),
   },
@@ -75,6 +76,7 @@ beforeEach(() => {
   queryClient.clear()
   vi.clearAllMocks()
   vi.mocked(experimentsApi.getGroupRollup).mockResolvedValue([])
+  vi.mocked(experimentsApi.getGroupRuns).mockResolvedValue([])
   vi.mocked(experimentsApi.getGroupH2BackgroundRollup).mockResolvedValue([])
   vi.mocked(experimentsApi.getResults).mockResolvedValue([])
 })

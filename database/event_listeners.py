@@ -1175,6 +1175,112 @@ _VIEWS = [
                                                        AS cumulative_ferrous_iron_yield_h2_pct
         FROM w
     """),
+
+    # ------------------------------------------------------------------
+    # v_serum_run_samples (2026-12-01, serum sequential runs)
+    # One row per primary result of a lettered serum vial that belongs to a
+    # run chain: the root vial (SERUM_X_004b-t7, run 1) and its re-runs after
+    # a recrimp (004b-2-t2 -> parent root, 004b-3-t5 -> parent 004b-2-t2),
+    # linked by parent_experiment_fk (database/lineage_utils.py
+    # ::find_letter_run_parent). No experiment_type filter: membership is
+    # letter + chain.
+    # anc walks parent_experiment_fk upward from every lettered experiment
+    # while the parent has the same base_experiment_id AND replicate_label;
+    # the deepest ancestor is chain_root_fk (the experiment itself when it has
+    # no such parent). depth < 50 guards against a parent cycle. Only chains
+    # with >= 2 experiments are kept, so a letter of destructive vials
+    # (a-t4, a-t7, each linked to the group parent) has no rows.
+    # run_number: the -N of experiment_id after the '-t<days>' token is peeled
+    # off (TIMEPOINT_TOKEN_SQL_PATTERN); 1 for the root (no -N).
+    # H2 basis: each run's H2 is incremental (headspace refreshed at the
+    # recrimp), so the running sums over the chain, ordered by
+    # cumulative_time_post_reaction_days then result_id, are the vial's H2 to
+    # date. A NULL per-run value adds 0.
+    # ------------------------------------------------------------------
+    ("v_serum_run_samples", f"""
+        CREATE VIEW v_serum_run_samples AS
+        WITH RECURSIVE anc AS (
+            SELECT e.id AS experiment_fk, e.id AS ancestor_fk, 0 AS depth
+            FROM experiments e
+            WHERE e.replicate_label IS NOT NULL
+            UNION ALL
+            SELECT anc.experiment_fk, p.id, anc.depth + 1
+            FROM anc
+            JOIN experiments c ON c.id = anc.ancestor_fk
+            JOIN experiments p ON p.id = c.parent_experiment_fk
+                              AND p.base_experiment_id = c.base_experiment_id
+                              AND p.replicate_label = c.replicate_label
+            WHERE anc.depth < 50
+        ), roots AS (
+            SELECT DISTINCT ON (experiment_fk)
+                experiment_fk,
+                ancestor_fk                            AS chain_root_fk
+            FROM anc
+            ORDER BY experiment_fk, depth DESC
+        ), chains AS (
+            SELECT chain_root_fk
+            FROM roots
+            GROUP BY chain_root_fk
+            HAVING count(*) >= 2
+        ), s AS (
+            SELECT
+                er.id                                  AS result_id,
+                e.experiment_id,
+                er.experiment_fk,
+                e.base_experiment_id,
+                e.replicate_label,
+                r.chain_root_fk,
+                root.experiment_id                     AS chain_root_id,
+                COALESCE(substring(
+                    regexp_replace(e.experiment_id, '{TIMEPOINT_TOKEN_SQL_PATTERN}', '')
+                    from '[0-9][a-z]-([0-9]+)$')::int, 1)
+                                                       AS run_number,
+                er.time_post_reaction_days,
+                er.cumulative_time_post_reaction_days,
+                sr.measurement_date                    AS sample_date,
+                sr.h2_concentration,
+                sr.h2_micromoles,
+                sr.h2_grams_per_ton_yield,
+                sr.final_ph
+            FROM roots r
+            JOIN chains ch                   ON ch.chain_root_fk = r.chain_root_fk
+            JOIN experiments e               ON e.id = r.experiment_fk
+            JOIN experiments root            ON root.id = r.chain_root_fk
+            JOIN experimental_results er     ON er.experiment_fk = e.id
+            LEFT JOIN scalar_results sr      ON sr.result_id = er.id
+            WHERE er.is_primary_timepoint_result = TRUE
+        ), w AS (
+            SELECT
+                s.*,
+                SUM(COALESCE(s.h2_micromoles, 0)) OVER win
+                                                       AS cumulative_h2_micromoles,
+                SUM(COALESCE(s.h2_grams_per_ton_yield, 0)) OVER win
+                                                       AS cumulative_h2_grams_per_ton
+            FROM s
+            WINDOW win AS (PARTITION BY chain_root_fk
+                           ORDER BY cumulative_time_post_reaction_days, result_id
+                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+        )
+        SELECT
+            result_id,
+            experiment_id,
+            experiment_fk,
+            base_experiment_id,
+            replicate_label,
+            chain_root_fk,
+            chain_root_id,
+            run_number,
+            time_post_reaction_days,
+            cumulative_time_post_reaction_days,
+            sample_date,
+            h2_concentration,
+            h2_micromoles,
+            h2_grams_per_ton_yield,
+            final_ph,
+            cumulative_h2_micromoles,
+            cumulative_h2_grams_per_ton
+        FROM w
+    """),
 ]
 
 try:

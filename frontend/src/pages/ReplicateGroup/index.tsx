@@ -25,6 +25,7 @@ import {
 import { SegmentLink } from '@/components/runs/SegmentLink'
 import { GroupedResultsView } from '@/pages/ExperimentDetail/GroupedResultsView'
 import { H2BackgroundRow } from './H2BackgroundRow'
+import { SequentialRunsCard } from './SequentialRunsCard'
 import { isSerumType } from '@/utils/experimentId'
 import { formatNumber, formatPrecise } from '@/utils/numberFormat'
 
@@ -205,6 +206,9 @@ function ReplicateGroupContent({ group, baseId }: ReplicateGroupContentProps) {
           <GroupedResultsView baseExperimentId={baseId} />
         </CardBody>
       </Card>
+
+      {/* Renders nothing unless a vial was decrimped and re-run. */}
+      <SequentialRunsCard baseId={baseId} />
 
       {/* Members table */}
       <Table>

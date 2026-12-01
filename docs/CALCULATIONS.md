@@ -276,6 +276,24 @@ An HPHT run is one `base_experiment_id` split across sequential segment experime
 
 ---
 
+## Serum run values (`v_serum_run_samples`)
+
+A serum vial that is decrimped and recrimped with a fresh septum starts a new **run** of the same letter: `SERUM_X_004b-t7` (run 1, 7 days) → `004b-2-t2` (run 2, 2 days) → `004b-3-t5` (run 3, 5 days). Each run links to the previous one through `parent_experiment_fk` (`database/lineage_utils.py::find_letter_run_parent`), and `update_cumulative_times_for_chain` sums the run durations along the chain, so cumulative days are 7, 9, 14. Days spent decrimped are not counted. The SQL view `v_serum_run_samples` (2026-12-01) has one row per primary result of a chain of two or more runs. **View columns, not calculation-engine fields:** nothing is registered or stored; per-run H₂ is still computed by `recalculate_scalar`. Read by `GET /api/experiments/groups/{base_id}/runs`.
+
+**Window.** Per chain (`chain_root_fk`, the topmost ancestor with the same base and letter), ordered by `cumulative_time_post_reaction_days` then `result_id`, from the first run to the current row.
+
+| Column | Definition |
+|---|---|
+| `run_number` | the `-N` of the ID after the `-t<days>` token is removed; 1 for the root vial |
+| `cumulative_h2_grams_per_ton` | `SUM(COALESCE(h2_grams_per_ton_yield, 0))` over the window |
+| `cumulative_h2_micromoles` | `SUM(COALESCE(h2_micromoles, 0))` over the window |
+
+**H₂ basis: incremental per run.** The headspace is refreshed at each recrimp, so each run's H₂ covers only that run and the running sum is the vial's H₂ to date. Example: per-run 9.93, 7.47, 1.73 g/t give cumulative 9.93, 17.40, 19.13 g/t at days 7, 9, 14.
+
+**Not a chain:** destructively sampled vials (`a-t4`, `a-t7`, no `-N`) each link to the group parent, so they have no rows here and stay in the per-bucket rollup only. A run spelled without its `-N` (`004b-t2`) is a second root vial, not run 2. The per-bucket rollup (`v_results_scalar_rollup`) is unchanged: it still groups each run by its own `time_post_reaction_bucket_days`.
+
+---
+
 ## Background-adjusted H₂ (view columns)
 
 Serum vial H₂ is stored gross. A researcher can link a sample replicate group to a background (blank) serum set (issue #144, table `h2_background_links`), and two SQL views then compute background-adjusted H₂ (`v_results_h2_bkg_adjusted` per row, `v_results_h2_bkg_adjusted_rollup` per group and bucket). Same precedent as the core flood views above: **view columns, not calculation-engine fields.** Nothing is stored, nothing is registered in the calculation registry, and the link endpoints call no `recalculate()`. `_calculate_hydrogen` and its stored `h2_micromoles`, `h2_grams_per_ton_yield` and `ferrous_iron_yield_h2_pct` stay gross. Raw ppm is never adjusted; `bkg_mean_h2_ppm` is exposed for reference only.

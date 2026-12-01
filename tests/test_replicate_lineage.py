@@ -219,12 +219,15 @@ class TestLetterSequentialParentWiring:
         assert rerun.base_experiment_id == "REP22_001"
         assert rerun.replicate_label == "a"
 
-    def test_higher_seq_links_to_letter_itself_not_previous_rerun(self, sqlite_session):
+    def test_higher_seq_links_to_previous_rerun(self, sqlite_session):
+        # Reversed 2026-12-01 (Mat): a lettered re-run chains to the previous
+        # run of its letter, like an HPHT segment, so cumulative time follows
+        # the runs. Was "a-3 -> a, NOT a-2" under P5.
         rep_a = _make_exp(sqlite_session, "REP23_001a", 920030)
         rerun2 = _make_exp(sqlite_session, "REP23_001a-2", 920031)
         rerun3 = _make_exp(sqlite_session, "REP23_001a-3", 920032)
         assert rerun2.parent_experiment_fk == rep_a.id
-        assert rerun3.parent_experiment_fk == rep_a.id  # a-3 -> a, NOT a-2
+        assert rerun3.parent_experiment_fk == rerun2.id
 
     def test_same_flush_creation_wires_parent(self, sqlite_session):
         # The lettered sibling is pending in the SAME flush (no PK yet);

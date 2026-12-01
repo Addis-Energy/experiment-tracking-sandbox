@@ -3353,3 +3353,33 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Files changed:** `backend/services/bulk_uploads/experiment_descriptions.py`, `backend/api/routers/bulk_uploads.py`, `frontend/src/api/bulkUploads.ts`, `frontend/src/pages/BulkUploads.tsx`, `frontend/src/pages/__tests__/BulkUploads.test.tsx`, `tests/services/bulk_uploads/test_experiment_descriptions.py`, `tests/api/test_bulk_uploads.py`, `docs/api/API_REFERENCE.md`, `docs/upload_templates/experiment_descriptions.md`, `docs/user_guide/BULK_UPLOADS.md` (+ `project_context` copies), `.claude/rules/MODELS-notes.md`, `docs/superpowers/plans/2026-11-30-bulk-upload-experiment-descriptions.md`, `docs/working/issue-log.md`
 - **Tests added:** yes. Service: 11 pytest. API: 4 pytest plus 2 parametrized cases. Page: 1 new vitest case and new assertions in the existing layout test. Scoped suite: 1981 passed; vitest pages: 123 passed; lint and type-check exit 0.
 - **Decision logged:** no (the upload's behaviour is recorded in the plan and in `upload_templates/experiment_descriptions.md`)
+
+## 2026-12-01 | inline — sequential serum runs (`fix/serum-sequential-runs`)
+- **Why:** Mat: a serum vial that is decrimped and recrimped with a fresh septum is re-run as `<stem><letter>-<N>-t<days>` (e.g. `SERUM_Dissolution_004b-2-t2`). The sequential number should chain to the earlier run like HPHT, and cumulative H₂ should run across a letter's runs. In the 2026-12-01 dump every such run had `parent_experiment_fk = NULL`, because P5 looked for a bare `004b` row that doesn't exist (the root vial is `004b-t7`). Cumulative time therefore restarted with every run.
+- **Mat's decisions (2026-12-01):**
+  - Run N links to the previous run of its letter (the HPHT rule), else the letter's root vial. This replaces the P5 rule `a-3 → a`.
+  - The group page shows a per-letter running H₂ sum plus mean ± sd across letters.
+- **Decided in the plan, not by Mat:**
+  - Root vial = bare `<stem><letter>` first, then the earliest-dated `-t` vial with no `-N`.
+  - Cumulative day = the sum of run durations; days spent decrimped are not counted.
+  - Per-run H₂ is incremental, so the running sum is H₂ to date.
+- **What changed:**
+  - `lineage_utils.find_letter_run_parent` and `relink_letter_runs`. Every lettered insert or rename re-chains the letter, so the locked bulk rename path benefits without being edited.
+  - The PATCH rename recomputes the series' cumulative times.
+  - Backfill `relink_serum_runs_025.py` (dry run by default).
+  - View `v_serum_run_samples` (Alembic `42a6e403aa9f`, view only).
+  - `GET /api/experiments/groups/{base_id}/runs`.
+  - A `SequentialRunsCard` on the replicate group page.
+- **Dev verification (12-01 dump restored to dev; pre-restore copy in the session scratchpad):**
+  - Renamed `004b-t2` and `004c-t2` → `-2-t2` through PATCH, then `--apply`. The rename itself re-chained 004b/c-3; the backfill re-linked 003a/b/c-2-t7.
+  - `/runs` gives b at days 7/9/14 with cumulative g/t 9.93/17.40/19.13, and c at 10.18/16.81/19.48. Checked on the page in DevTools.
+- **Prod steps after deploy:**
+  - Confirm the `-2-t2` renames exist (run the dry run first).
+  - Run `relink_serum_runs_025.py --apply` against Azure.
+- **Known, not fixed:**
+  - The existing Rollup card still buckets by each run's own days (bucket 2 = run 2), so it mixes runs with destructive vials.
+  - A run whose H₂ is missing adds 0 to the running sum. 003a/b/c's root vials have no H₂, so 003's cumulative values start at 0.
+  - The bulk rename path does not recompute cumulative times; the next result write does.
+- **Files changed:** `database/lineage_utils.py`, `database/event_listeners.py`, `database/data_migrations/relink_serum_runs_025.py`, `alembic/versions/42a6e403aa9f_add_serum_run_samples_view.py`, `backend/services/serum_runs.py`, `backend/api/routers/experiments.py`, `backend/api/schemas/experiments.py`, `frontend/src/api/experiments.ts`, `frontend/src/pages/ReplicateGroup/{index.tsx,SequentialRunsCard.tsx,runSeries.ts}`, tests, `.claude/rules/MODELS{,-lineage,-views}.md`, `docs/CALCULATIONS.md`, `docs/api/API_REFERENCE.md`, `docs/superpowers/plans/2026-12-01-serum-sequential-runs.md`
+- **Tests added:** yes. The scoped pytest run passed 2008 tests; ReplicateGroup vitest passed 53; lint and type-check exit 0.
+- **Decision logged:** no (recorded in MODELS-lineage.md and here)
