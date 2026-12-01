@@ -160,7 +160,7 @@ def _letter_rows(db: Session, base_id: str, letter: str) -> list:
     return rows
 
 
-def _earliest(experiments: list):
+def _earliest(experiments: list) -> Optional['Experiment']:
     """The earliest-dated experiment, lowest id on a tie (pending rows last)."""
     from datetime import date, datetime
 
@@ -173,7 +173,10 @@ def _earliest(experiments: list):
     return min(experiments, key=key) if experiments else None
 
 
-def find_letter_run_parent(db: Session, base_id: str, letter: str, derivation_num: int, exclude=None):
+def find_letter_run_parent(
+    db: Session, base_id: str, letter: str, derivation_num: Optional[int],
+    exclude: Optional['Experiment'] = None,
+) -> Optional['Experiment']:
     """Parent of a lettered sequential run (e.g. ``SERUM_004b-3-t5``), or None.
 
     A serum vial decrimped and recrimped with a fresh septum is a new run of
