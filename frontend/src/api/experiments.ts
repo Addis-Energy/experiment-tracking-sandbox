@@ -371,6 +371,26 @@ export interface ReplicateGroupDetail {
   h2_background: H2BackgroundLink | null
 }
 
+/** One sample of a sequential serum run (decrimp + recrimp re-runs of a vial).
+ *  Cumulative fields run along the letter's chain: 004b-t7 -> 004b-2-t2 -> 004b-3-t5. */
+export interface SerumRunSample {
+  result_id: number
+  experiment_id: string
+  base_experiment_id: string
+  replicate_label: string
+  chain_root_id: string
+  run_number: number
+  time_post_reaction_days: number | null
+  cumulative_time_post_reaction_days: number | null
+  sample_date: string | null
+  h2_concentration: number | null
+  h2_micromoles: number | null
+  h2_grams_per_ton_yield: number | null
+  final_ph: number | null
+  cumulative_h2_micromoles: number | null
+  cumulative_h2_grams_per_ton: number | null
+}
+
 export interface H2BackgroundLink {
   mode: 'group' | 'vial'
   background_ref: string
@@ -549,6 +569,12 @@ export const experimentsApi = {
   getGroupRollup: (baseId: string) =>
     apiClient
       .get<RollupTimepoint[]>(`/experiments/groups/${encodeURIComponent(baseId)}/rollup`)
+      .then((r) => r.data),
+
+  /** Sequential serum runs of the group; `[]` when no vial was re-run. */
+  getGroupRuns: (baseId: string) =>
+    apiClient
+      .get<SerumRunSample[]>(`/experiments/groups/${encodeURIComponent(baseId)}/runs`)
       .then((r) => r.data),
 
   /** Issue #144: link a background experiment (whole group or one vial) to a group. */
