@@ -44,7 +44,8 @@ const PER_EXPERIMENT_QUERY_KEYS = [
  * the deletion changes data shown for OTHER experiments: the group page and the
  * grouped Results view (['replicate-group-detail', baseId]), the group's H₂
  * background rollup (['group-h2-bkg-rollup', baseId]), the group rollup
- * (['group-rollup', baseId]), the letter-only group wrapper, and the series ICP
+ * (['group-rollup', baseId]), the group's samples (['replicate-group-samples',
+ * baseId]), the letter-only group wrapper, and the series ICP
  * of surviving siblings (['experiment-icp', siblingId]). They are keyed by a base
  * ID or a sibling's ID, which the delete handler does not know, so the whole
  * prefix is refreshed; each holds a handful of entries and only the ones on
@@ -56,6 +57,7 @@ const GROUP_QUERY_PREFIXES = [
   'replicate-group',
   'replicate-group-detail',
   'group-rollup',
+  'replicate-group-samples',
   'group-h2-bkg-rollup',
   'experiment-icp',
 ] as const
@@ -166,6 +168,8 @@ export function ExperimentRecordHeader({
       queryClient.invalidateQueries({ queryKey: ['experiments'] })
       queryClient.invalidateQueries({ queryKey: ['group-rollup'] })
       queryClient.invalidateQueries({ queryKey: ['replicate-group'] })
+      // The group view's samples carry the outlier/background flags and in_mean.
+      queryClient.invalidateQueries({ queryKey: ['replicate-group-samples'] })
       success(isOutlier ? 'Marked as outlier — excluded from group stats' : 'Outlier flag removed')
     },
     onError: (err: unknown) => {
@@ -182,6 +186,8 @@ export function ExperimentRecordHeader({
       queryClient.invalidateQueries({ queryKey: ['experiments'] })
       queryClient.invalidateQueries({ queryKey: ['group-rollup'] })
       queryClient.invalidateQueries({ queryKey: ['replicate-group'] })
+      // The group view's samples carry the outlier/background flags and in_mean.
+      queryClient.invalidateQueries({ queryKey: ['replicate-group-samples'] })
       success(isBackground ? 'Marked as background' : 'Background flag removed')
     },
     onError: (err: unknown) => {

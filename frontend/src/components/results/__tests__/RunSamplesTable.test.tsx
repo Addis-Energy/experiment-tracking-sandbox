@@ -6,7 +6,8 @@ import type { CoreFloodSample } from '@/api/coreFloods'
 import type { HphtSample } from '@/api/hpht'
 import type { ResultWithFlags } from '@/api/experiments'
 import { RunSamplesTable, columnsFor } from '../RunSamplesTable'
-import { fromCoreFlood, fromHpht, fromResult } from '../sampleRows'
+import { fromCoreFlood, fromHpht, fromResult, fromSerumGroup } from '../sampleRows'
+import { sample } from '@/components/serum/__tests__/fixtures'
 
 // Segment IDs are links, so every render needs a router.
 const render = (ui: React.ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
@@ -153,6 +154,38 @@ describe('RunSamplesTable — one column spec (issue #163)', () => {
     ])
     for (const name of ['GC', 'Solution', 'Core flood']) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
+    }
+  })
+
+  it('serum group: Experiment ID, cumulative day, run days and run; H₂ to date; no g/t/day', () => {
+    render(<RunSamplesTable rows={[fromSerumGroup(sample({}))]} scope="run" kind="serum" icpByResult={noIcp} />)
+    expect(heads()).toEqual([
+      'Experiment ID', 'Date', 'Cum. day', 'Run days', 'Run', 'Flags', 'Tube', 'Result note', 'H₂ ppm',
+      'H₂ µmol', 'H₂ g/t', 'H₂ to date g/t', 'Fe²⁺ H₂ %', 'pH', 'Cond.', 'Liq mL',
+    ])
+    expect(heads()).not.toContain('g/t/day')
+  })
+
+  it('serum group: shows the run number, own days and Outlier/Background/Variant badges', () => {
+    const row = fromSerumGroup(sample({
+      experiment_id: 'SERUM_X_001b-2-t2', run_number: 2, is_chain: true, time_post_reaction_days: 2.5,
+      cumulative_day: 9.5, is_outlier: true, is_background: true, is_variant: true,
+    }))
+    render(<RunSamplesTable rows={[row]} scope="run" kind="serum" icpByResult={noIcp} />)
+    const cells = within(bodyRows()[0]).getAllByRole('cell')
+    expect(cells[0]).toHaveTextContent('SERUM_X_001b-2-t2')
+    expect(cells[2]).toHaveTextContent('9.5')
+    expect(cells[3]).toHaveTextContent('2.5')
+    expect(cells[4]).toHaveTextContent('2')
+    expect(within(cells[5]).getByText('Outlier')).toBeInTheDocument()
+    expect(within(cells[5]).getByText('Background')).toBeInTheDocument()
+    expect(within(cells[5]).getByText('Variant')).toBeInTheDocument()
+  })
+
+  it('other kinds keep their headers and get no serum columns', () => {
+    render(<RunSamplesTable rows={[fromHpht(hp({}))]} scope="run" kind="hpht" icpByResult={noIcp} />)
+    for (const h of ['Experiment ID', 'Run days', 'Run', 'Flags', 'H₂ to date g/t']) {
+      expect(heads()).not.toContain(h)
     }
   })
 

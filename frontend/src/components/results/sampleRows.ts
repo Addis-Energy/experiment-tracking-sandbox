@@ -2,7 +2,7 @@
  *  endpoint (v_hpht_samples, v_core_flood_samples, GET /experiments/{id}/results)
  *  and adapts its rows here, so RunSamplesTable never needs to know the source. */
 import type { CoreFloodSample } from '@/api/coreFloods'
-import type { ResultWithFlags } from '@/api/experiments'
+import type { ResultWithFlags, SerumGroupSample } from '@/api/experiments'
 import type { HphtSample } from '@/api/hpht'
 import type { RunSampleNote } from '@/api/runs'
 
@@ -17,6 +17,8 @@ export interface RunDate {
   label: 'NMR' | 'ICP' | 'GC' | 'XRD'
   value: string | null
 }
+
+export type SampleTag = 'outlier' | 'background' | 'variant'
 
 export interface SampleRow<S = unknown> {
   resultId: number
@@ -45,6 +47,12 @@ export interface SampleRow<S = unknown> {
   notes: SampleNote[]
   /** Only the dates this row's source carries; run-page rows carry GC alone. */
   runDates: RunDate[]
+  /** Serum group rows: 1 for a chain root, N for `-N`, null outside a chain. */
+  runNumber?: number | null
+  /** Serum group rows: the vial's own days, where `day` is the cumulative day. */
+  runDays?: number | null
+  /** Serum group rows: why a vial is shown but kept out of the mean. */
+  tags?: SampleTag[]
   /** The page's own row, handed back to its edit callback. */
   source: S
 }
@@ -138,5 +146,39 @@ export function fromResult(r: ResultWithFlags, experimentId: string): SampleRow<
       { label: 'XRD', value: r.xrd_run_date },
     ],
     source: r,
+  }
+}
+
+/** A serum group row: `day` is the cumulative day along a re-run chain and
+ *  `cumH2Gt` the H₂ to date (a destructive vial's own value). */
+export function fromSerumGroup(s: SerumGroupSample): SampleRow<SerumGroupSample> {
+  const tags: SampleTag[] = []
+  if (s.is_outlier) tags.push('outlier')
+  if (s.is_background) tags.push('background')
+  if (s.is_variant) tags.push('variant')
+  return {
+    resultId: s.result_id,
+    experimentId: s.experiment_id,
+    isVariant: s.is_variant,
+    isPrimary: true,
+    date: s.sample_date,
+    day: s.cumulative_day,
+    tube: s.sample_tube_number,
+    h2Ppm: s.h2_concentration,
+    h2Umol: s.h2_micromoles,
+    h2Gt: s.h2_grams_per_ton_yield,
+    cumH2Gt: s.h2_to_date_grams_per_ton,
+    h2GtPerDay: null,
+    fe2H2Pct: s.ferrous_iron_yield_h2_pct,
+    ph: s.final_ph,
+    cond: s.final_conductivity_mS_cm,
+    liqMl: s.sampling_volume_mL,
+    ...NO_CORE_FLOOD,
+    notes: s.notes,
+    runDates: [{ label: 'GC', value: s.gc_run_date }],
+    runNumber: s.run_number,
+    runDays: s.time_post_reaction_days,
+    tags,
+    source: s,
   }
 }

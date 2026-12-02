@@ -23,9 +23,9 @@ import {
   Breadcrumb,
 } from '@/components/ui'
 import { SegmentLink } from '@/components/runs/SegmentLink'
-import { GroupedResultsView } from '@/pages/ExperimentDetail/GroupedResultsView'
+import { Collapsible } from '@/components/runs/Collapsible'
+import { SerumGroupResults } from '@/components/serum/SerumGroupResults'
 import { H2BackgroundRow } from './H2BackgroundRow'
-import { SequentialRunsCard } from './SequentialRunsCard'
 import { isSerumType } from '@/utils/experimentId'
 import { formatNumber, formatPrecise } from '@/utils/numberFormat'
 
@@ -199,72 +199,6 @@ function ReplicateGroupContent({ group, baseId }: ReplicateGroupContentProps) {
         {showH2Background && <H2BackgroundRow baseId={baseId} link={group.h2_background} />}
       </div>
 
-      {/* Rollup first: the yield is what the page is for (issue #160). */}
-      <Card padding="none">
-        <CardHeader label="Rollup" />
-        <CardBody>
-          <GroupedResultsView baseExperimentId={baseId} />
-        </CardBody>
-      </Card>
-
-      {/* Renders nothing unless a vial was decrimped and re-run. */}
-      <SequentialRunsCard baseId={baseId} />
-
-      {/* Members table */}
-      <Table>
-        <TableHead>
-          <tr>
-            <Th>Replicate</Th>
-            <Th>Experiment ID</Th>
-            <Th>Timepoint</Th>
-            <Th>Status</Th>
-            <Th>Outlier</Th>
-            <Th>Results</Th>
-            {group.divergent_fields.map((field) => (
-              <Th key={field}>{formatFieldName(field)}</Th>
-            ))}
-          </tr>
-        </TableHead>
-        <TableBody>
-          {group.parent && (
-            <MemberRow
-              key={group.parent.id}
-              member={group.parent}
-              isParent
-              divergentFields={group.divergent_fields}
-            />
-          )}
-          {/* Issue #101: members with no replicate letter are the stem's own
-              timepoint vials. They belong to the group -- v_results_scalar_rollup
-              counts them -- but they carry no letter to nest under, so they are
-              listed first, above the lettered replicates. */}
-          {letterlessVials.map((vial) => (
-            <MemberRow
-              key={vial.id}
-              member={vial}
-              isParent={false}
-              divergentFields={group.divergent_fields}
-            />
-          ))}
-          {group.replicates.map((letter) => (
-            <LetterRows
-              key={letter.replicate_label}
-              letter={letter}
-              divergentFields={group.divergent_fields}
-              expanded={expandedLetters.has(letter.replicate_label)}
-              onToggle={() =>
-                setExpandedLetters((prev) => {
-                  const next = new Set(prev)
-                  if (next.has(letter.replicate_label)) next.delete(letter.replicate_label)
-                  else next.add(letter.replicate_label)
-                  return next
-                })
-              }
-            />
-          ))}
-        </TableBody>
-      </Table>
-
       {/* Shared conditions panel */}
       <Card padding="none">
         <CardHeader label="Conditions" />
@@ -303,6 +237,67 @@ function ReplicateGroupContent({ group, baseId }: ReplicateGroupContentProps) {
           </div>
         </CardBody>
       </Card>
+
+      {/* Samples, H₂ to date and replicate statistics: the yield is what the page
+          is for (issue #160). Shared with the Results tab's grouped mode. */}
+      <SerumGroupResults baseId={baseId} />
+
+      {/* Members table, open by default; kept below the results. */}
+      <Collapsible title="Vials">
+        <Table>
+          <TableHead>
+            <tr>
+              <Th>Replicate</Th>
+              <Th>Experiment ID</Th>
+              <Th>Timepoint</Th>
+              <Th>Status</Th>
+              <Th>Outlier</Th>
+              <Th>Results</Th>
+              {group.divergent_fields.map((field) => (
+                <Th key={field}>{formatFieldName(field)}</Th>
+              ))}
+            </tr>
+          </TableHead>
+          <TableBody>
+            {group.parent && (
+              <MemberRow
+                key={group.parent.id}
+                member={group.parent}
+                isParent
+                divergentFields={group.divergent_fields}
+              />
+            )}
+            {/* Issue #101: members with no replicate letter are the stem's own
+                timepoint vials. They belong to the group -- v_results_scalar_rollup
+                counts them -- but they carry no letter to nest under, so they are
+                listed first, above the lettered replicates. */}
+            {letterlessVials.map((vial) => (
+              <MemberRow
+                key={vial.id}
+                member={vial}
+                isParent={false}
+                divergentFields={group.divergent_fields}
+              />
+            ))}
+            {group.replicates.map((letter) => (
+              <LetterRows
+                key={letter.replicate_label}
+                letter={letter}
+                divergentFields={group.divergent_fields}
+                expanded={expandedLetters.has(letter.replicate_label)}
+                onToggle={() =>
+                  setExpandedLetters((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(letter.replicate_label)) next.delete(letter.replicate_label)
+                    else next.add(letter.replicate_label)
+                    return next
+                  })
+                }
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </Collapsible>
     </div>
   )
 }

@@ -5,10 +5,10 @@ import { experimentsApi, type ResultWithFlags } from '@/api/experiments'
 import { Button, PageSpinner } from '@/components/ui'
 import { RunSamplesTable, type SampleKind } from '@/components/results/RunSamplesTable'
 import { ScalarExtras } from '@/components/results/ScalarExtras'
+import { SerumGroupResults } from '@/components/serum/SerumGroupResults'
 import { fromResult, type SampleRow } from '@/components/results/sampleRows'
 import { ResultEntryModal } from './ResultEntryModal'
 import { isCoreFloodType, isHphtType, runPathFor } from '@/utils/experimentId'
-import { GroupedResultsView } from './GroupedResultsView'
 import { IcpSection } from './IcpSection'
 
 /** The experiment kind for the shared column spec. */
@@ -55,7 +55,7 @@ export function ResultsTab({
   // wrapper (deliberately pinned), so it reports zero members for a letterless
   // '-t<days>' vial and the grouped view was unreachable for those sets. The
   // group endpoint counts vials as well as letters, so gate on it too. Same
-  // query key GroupedResultsView uses, so this is one request per page.
+  // query key the group view's statistics use, so this is one request per page.
   const { data: groupDetail } = useQuery({
     queryKey: ['replicate-group-detail', baseId],
     queryFn: () => experimentsApi.getGroup(baseId),
@@ -137,7 +137,7 @@ export function ResultsTab({
 
       {mode === 'grouped' && hasGroup ? (
         <div className="p-4">
-          <GroupedResultsView baseExperimentId={baseId} />
+          <SerumGroupResults baseId={baseId} />
         </div>
       ) : (
         <>

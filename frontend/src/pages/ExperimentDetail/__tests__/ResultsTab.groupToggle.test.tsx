@@ -12,6 +12,8 @@ vi.mock('@/api/experiments', () => ({
     getReplicateGroup: vi.fn(),
     getGroup: vi.fn(),
     getGroupRollup: vi.fn(),
+    getGroupSamples: vi.fn(),
+    getGroupH2BackgroundRollup: vi.fn(),
   },
 }))
 vi.mock('@/api/results', () => ({
@@ -21,6 +23,7 @@ vi.mock('@/api/results', () => ({
 import { ResultsTab } from '../ResultsTab'
 import { experimentsApi } from '@/api/experiments'
 import type { ReplicateGroupDetail, ReplicateGroupMemberDetail } from '@/api/experiments'
+import { sample } from '@/components/serum/__tests__/fixtures'
 
 function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
@@ -52,6 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(experimentsApi.getResults).mockResolvedValue([])
   vi.mocked(experimentsApi.getGroupRollup).mockResolvedValue([])
+  vi.mocked(experimentsApi.getGroupSamples).mockResolvedValue([])
   // The pinned /{id}/replicate-group wrapper is letter-only, so it reports no
   // members for a letterless vial — it must not be what gates the toggle.
   vi.mocked(experimentsApi.getReplicateGroup).mockResolvedValue({
@@ -75,8 +79,15 @@ describe('ResultsTab — issue #101: grouped view for a letterless vial set', ()
     expect(screen.getByRole('button', { name: /individual/i })).toBeInTheDocument()
   })
 
-  it('switches to the grouped view when the toggle is clicked', async () => {
+  it('switches to the shared serum group view when the toggle is clicked', async () => {
     vi.mocked(experimentsApi.getGroup).mockResolvedValue(groupWith(VIALS))
+    vi.mocked(experimentsApi.getGroupSamples).mockResolvedValue([
+      sample({
+        experiment_id: 'SERUM_pH_002-t3', group_id: 'SERUM_pH_002', replicate_label: null,
+        series_key: 'SERUM_pH_002', cumulative_day: 3, cumulative_day_bucket: 3,
+        h2_grams_per_ton_yield: 2, h2_to_date_grams_per_ton: 2,
+      }),
+    ])
     const user = userEvent.setup()
 
     wrap(<ResultsTab experimentId="SERUM_pH_002-t1" experimentFk={30} />)
@@ -84,8 +95,12 @@ describe('ResultsTab — issue #101: grouped view for a letterless vial set', ()
     await user.click(await screen.findByRole('button', { name: /grouped/i }))
 
     await waitFor(() =>
-      expect(experimentsApi.getGroupRollup).toHaveBeenCalledWith('SERUM_pH_002'),
+      expect(experimentsApi.getGroupSamples).toHaveBeenCalledWith('SERUM_pH_002'),
     )
+    expect(await screen.findByText('Samples')).toBeInTheDocument()
+    expect(screen.getByText('H₂ to date')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'SERUM_pH_002-t3' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /replicate statistics/i })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('offers no grouped toggle for a lone vial', async () => {

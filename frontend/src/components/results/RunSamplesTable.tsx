@@ -11,13 +11,15 @@ import type { SampleRow } from './sampleRows'
  *  whole run (the HPHT and Core Flood run pages). */
 export type SampleScope = 'segment' | 'run'
 /** The experiment kind; a column can be limited to the kinds whose rows carry it. */
-export type SampleKind = 'hpht' | 'core-flood' | 'other'
+export type SampleKind = 'hpht' | 'core-flood' | 'serum' | 'other'
 
 type Group = 'GC' | 'Solution' | 'Core flood'
 
 export interface SampleColumn {
   key: string
   head: ReactNode
+  /** A header for one kind in place of `head` (a serum group's day is cumulative). */
+  kindHead?: Partial<Record<SampleKind, ReactNode>>
   /** Accessible header text where `head` is markup. */
   label?: string
   group?: Group
@@ -35,6 +37,10 @@ const GROUP = 'text-center border-l border-surface-border'
 // pin right after it; on the Results tab, with no Segment, Date pins at the left.
 const STICKY_SEGMENT = 'sticky left-0 z-10 w-44 min-w-[11rem] max-w-[11rem] truncate'
 const STICKY_DATE_AFTER_SEGMENT = 'sticky left-44 z-10'
+// Serum group IDs run longer (SERUM_Dissolution_004b-3-t5) and are the only label a
+// vial has on that table, so the column is wide enough to show them whole.
+const STICKY_SEGMENT_WIDE = 'sticky left-0 z-10 w-60 min-w-[15rem] max-w-[15rem] truncate'
+const STICKY_DATE_AFTER_WIDE_SEGMENT = 'sticky left-60 z-10'
 const STICKY_DATE_FIRST = 'sticky left-0 z-10'
 const STICKY_HEAD_BG = 'bg-surface-overlay'
 const STICKY_ROW_BG = 'bg-surface-raised group-hover:bg-surface-overlay'
@@ -45,22 +51,51 @@ const umol = <>H₂ <span className="normal-case">µ</span>mol</>
 
 const num = (v: (r: SampleRow) => number | null) => (r: SampleRow) => <Num value={v(r)} />
 
+/** Every kind but a serum group, whose rows carry no per-interval rate. */
+const NOT_SERUM: SampleKind[] = ['hpht', 'core-flood', 'other']
+
+const TAG_BADGES = {
+  outlier: <Badge variant="warning">Outlier</Badge>,
+  background: <Badge variant="info">Background</Badge>,
+  variant: <Badge variant="default">Variant</Badge>,
+} as const
+
 /** Every column in display order. The lead columns (no group) come first, then
  *  GC, Solution and Core flood. Issue #163: one spec for all three tables. */
 export const SAMPLE_COLUMNS: readonly SampleColumn[] = [
-  { key: 'segment', head: 'Segment', scope: 'run', cell: (r) => <SegmentLink id={r.experimentId} /> },
+  {
+    key: 'segment', head: 'Segment', kindHead: { serum: 'Experiment ID' }, scope: 'run',
+    cell: (r) => <SegmentLink id={r.experimentId} />,
+  },
   { key: 'date', head: 'Date', scope: 'both', cell: (r) => (r.date ? labDateOf(r.date) : '—') },
-  { key: 'day', head: 'Day', scope: 'both', cell: (r) => formatPrecise(r.day) },
+  { key: 'day', head: 'Day', kindHead: { serum: 'Cum. day' }, scope: 'both', cell: (r) => formatPrecise(r.day) },
+  // A serum re-run's own days, beside the cumulative day the chart plots.
+  { key: 'runDays', head: 'Run days', scope: 'run', kinds: ['serum'], cell: (r) => formatPrecise(r.runDays ?? null) },
+  { key: 'run', head: 'Run', scope: 'run', kinds: ['serum'], cell: (r) => r.runNumber ?? '—' },
+  {
+    key: 'flags', head: 'Flags', scope: 'run', kinds: ['serum'],
+    cell: (r) => (
+      <span className="inline-flex gap-1">
+        {(r.tags ?? []).map((t) => <span key={t}>{TAG_BADGES[t]}</span>)}
+      </span>
+    ),
+  },
   { key: 'tube', head: 'Tube', scope: 'both', cell: (r) => formatPrecise(r.tube) },
   { key: 'note', head: 'Result note', scope: 'both', cell: () => null }, // rendered with the flags
   { key: 'h2Ppm', head: 'H₂ ppm', group: 'GC', scope: 'both', cell: num((r) => r.h2Ppm) },
   { key: 'h2Umol', head: umol, label: 'H₂ µmol', group: 'GC', scope: 'both', cell: num((r) => r.h2Umol) },
   { key: 'h2Gt', head: 'H₂ g/t', group: 'GC', scope: 'both', cell: num((r) => r.h2Gt) },
-  { key: 'cumH2Gt', head: 'Cum. H₂ g/t', group: 'GC', scope: 'run', runTotal: true, cell: num((r) => r.cumH2Gt) },
-  { key: 'h2GtPerDay', head: 'g/t/day', group: 'GC', scope: 'run', runTotal: true, cell: num((r) => r.h2GtPerDay) },
+  {
+    key: 'cumH2Gt', head: 'Cum. H₂ g/t', kindHead: { serum: 'H₂ to date g/t' }, group: 'GC', scope: 'run',
+    runTotal: true, cell: num((r) => r.cumH2Gt),
+  },
+  {
+    key: 'h2GtPerDay', head: 'g/t/day', group: 'GC', scope: 'run', kinds: NOT_SERUM, runTotal: true,
+    cell: num((r) => r.h2GtPerDay),
+  },
   // v_core_flood_samples has no Fe²⁺ yield, so the column is not shown for core floods.
   {
-    key: 'fe2H2Pct', head: 'Fe²⁺ H₂ %', group: 'GC', scope: 'both', kinds: ['hpht', 'other'],
+    key: 'fe2H2Pct', head: 'Fe²⁺ H₂ %', group: 'GC', scope: 'both', kinds: ['hpht', 'serum', 'other'],
     cell: num((r) => r.fe2H2Pct),
   },
   { key: 'ph', head: 'pH', group: 'Solution', scope: 'both', cell: num((r) => r.ph) },
@@ -143,9 +178,11 @@ export function RunSamplesTable<S>({
   const columns = columnsFor(scope, kind, variant)
   const spans = groupSpans(columns)
   const hasSegment = columns[0]?.key === 'segment'
+  const wide = kind === 'serum'
   const stickyFor = (key: string) =>
-    key === 'segment' ? STICKY_SEGMENT
-      : key === 'date' ? (hasSegment ? STICKY_DATE_AFTER_SEGMENT : STICKY_DATE_FIRST)
+    key === 'segment' ? (wide ? STICKY_SEGMENT_WIDE : STICKY_SEGMENT)
+      : key === 'date'
+        ? (hasSegment ? (wide ? STICKY_DATE_AFTER_WIDE_SEGMENT : STICKY_DATE_AFTER_SEGMENT) : STICKY_DATE_FIRST)
         : null
 
   return (
@@ -163,7 +200,7 @@ export function RunSamplesTable<S>({
             const sticky = stickyFor(c.key)
             return (
               <Th key={c.key} aria-label={c.label} className={sticky ? `${sticky} ${STICKY_HEAD_BG}` : ''}>
-                {c.head}
+                {c.kindHead?.[kind] ?? c.head}
               </Th>
             )
           })}
