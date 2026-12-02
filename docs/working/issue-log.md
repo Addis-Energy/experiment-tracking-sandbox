@@ -3383,3 +3383,34 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Files changed:** `database/lineage_utils.py`, `database/event_listeners.py`, `database/data_migrations/relink_serum_runs_025.py`, `alembic/versions/42a6e403aa9f_add_serum_run_samples_view.py`, `backend/services/serum_runs.py`, `backend/api/routers/experiments.py`, `backend/api/schemas/experiments.py`, `frontend/src/api/experiments.ts`, `frontend/src/pages/ReplicateGroup/{index.tsx,SequentialRunsCard.tsx,runSeries.ts}`, tests, `.claude/rules/MODELS{,-lineage,-views}.md`, `docs/CALCULATIONS.md`, `docs/api/API_REFERENCE.md`, `docs/superpowers/plans/2026-12-01-serum-sequential-runs.md`
 - **Tests added:** yes. The scoped pytest run passed 2008 tests; ReplicateGroup vitest passed 53; lint and type-check exit 0.
 - **Decision logged:** no (recorded in MODELS-lineage.md and here)
+
+## 2026-12-02 | inline — serum group page rework (`feat/serum-group-page`)
+- **Why:** Mat wanted the group page's rollup reworked so every result in a serum group is easy to read, each replicate labelled by experiment ID, and modelled on the HPHT/CF run pages. After yesterday's sequential runs, the old chart plotted each vial at its own day, so it zig-zagged (run 2 at day 2 before run 1 at day 7).
+- **Mat's decisions (2026-12-02):**
+  - This is one group's page only; no new page.
+  - The chart shows **H₂ to date** with experiment IDs labelled.
+  - The layout is Conditions, then Samples, then H₂ to date, then Replicate statistics and Vials.
+  - The **Results tab's grouped mode gets the same view**.
+- **Design and plan:** `docs/superpowers/specs/2026-12-02-serum-group-page-design.md` and `docs/superpowers/plans/2026-12-02-serum-group-page.md`. The calls made there were reviewed by a builder check:
+  - variants appear in the table but not in the chart or the mean;
+  - the parent and letterless vials count in the mean (#83);
+  - the mean groups by 4-dp cumulative-day buckets;
+  - x is measured along the vial's own chain, never through the group parent;
+  - duplicate primary rows are shown as stored.
+- **What changed:**
+  - View `v_serum_group_samples` (Alembic `969571cd8713`) replaces `v_serum_run_samples`.
+  - `GET /groups/{base_id}/samples`, with notes and ICP, replaces `/runs`.
+  - The `SerumGroupResults` component (Samples via `RunSamplesTable` kind `'serum'`, `SerumH2Charts`, `ReplicateStatsTable`) is used on the group page and the Results tab.
+  - `GroupedResultsView`, `SequentialRunsCard` and `runSeries` are retired.
+  - `ExperimentRecordHeader` now invalidates the samples query on outlier/background toggles and on delete.
+- **Dev verification (12-01 data), checked in DevTools:**
+  - SERUM_Dissolution_004: b reads 9.6 / 9.9 / 17.4 / 19.1.
+  - SERUM_BO3_001 (destructive only): lines a/b/c plus mean ± sd.
+  - SERUM_pH_002 (letterless): one stem series, mean with no sd.
+  - SERUM_Catalyst_038 (single vial).
+  - The Results tab Grouped (n=7) on 004b-t7.
+  - Viewport screenshots time out in this Chrome session; element checks were done by script.
+- **Follow-ups (not tracked yet):** duplicate primary results on `SERUM_Dissolution_001a/b/c` and `002a/b` (the same H₂ at days 6 and 7) and the extra day-7 rows on `SERUM_pH_001a-t3`, `001c-t3` and `003a-t3` need a data review with the researcher.
+- **Files changed:** `database/event_listeners.py`, `alembic/versions/969571cd8713_serum_group_samples_view.py`, `backend/services/serum_group_samples.py` (was `serum_runs.py`), `backend/api/{routers,schemas}/experiments.py`, `frontend/src/components/serum/*`, `frontend/src/components/results/{RunSamplesTable.tsx,sampleRows.ts}`, `frontend/src/pages/ReplicateGroup/index.tsx`, `frontend/src/pages/ExperimentDetail/ResultsTab.tsx`, `frontend/src/components/experiments/ExperimentRecordHeader.tsx`, `frontend/src/api/experiments.ts`, tests, `.claude/rules/MODELS{,-views}.md`, `docs/CALCULATIONS.md`, `docs/api/API_REFERENCE.md`, `docs/user_guide/REPLICATES.md`
+- **Tests added:** yes. Scoped pytest passed 2020; vitest passed 840; lint and type-check exit 0.
+- **Decision logged:** no (recorded in the spec)
