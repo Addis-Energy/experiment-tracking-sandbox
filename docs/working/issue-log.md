@@ -1,4 +1,4 @@
-# Issue and inline task log
+﻿# Issue and inline task log
 
 Append-only entries from `/complete-task` for task types **issue** and **inline** (newest at bottom).
 
@@ -3410,6 +3410,11 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
   - SERUM_Catalyst_038 (single vial).
   - The Results tab Grouped (n=7) on 004b-t7.
   - Viewport screenshots time out in this Chrome session; element checks were done by script.
+- **Final review (fresh reviewer) fixes:**
+  - Chain to-date had turned a missing reading into 0 or carried the previous run's total forward, which drew a bogus 0 % Fe chart on every chain group. A missing reading now stays NULL.
+  - A run sampled twice was double-counted; only each ancestor's last reading counts now.
+  - Letterless `-N` re-runs (26 serum ones on the 12-01 data) now chain to their stem, per Mat's 12-01 "as with hphts".
+  - Eight minors are deferred and listed in the session summary: the mean weights duplicates per row, the mean line shows at single-contributor days, tooltips carry no outlier tag, cycle detection, NULL-time ancestors, view scope, a Replicate statistics caption, and Vials open by default.
 - **Follow-ups (not tracked yet):** duplicate primary results on `SERUM_Dissolution_001a/b/c` and `002a/b` (the same H₂ at days 6 and 7) and the extra day-7 rows on `SERUM_pH_001a-t3`, `001c-t3` and `003a-t3` need a data review with the researcher.
 - **Files changed:** `database/event_listeners.py`, `alembic/versions/969571cd8713_serum_group_samples_view.py`, `backend/services/serum_group_samples.py` (was `serum_runs.py`), `backend/api/{routers,schemas}/experiments.py`, `frontend/src/components/serum/*`, `frontend/src/components/results/{RunSamplesTable.tsx,sampleRows.ts}`, `frontend/src/pages/ReplicateGroup/index.tsx`, `frontend/src/pages/ExperimentDetail/ResultsTab.tsx`, `frontend/src/components/experiments/ExperimentRecordHeader.tsx`, `frontend/src/api/experiments.ts`, tests, `.claude/rules/MODELS{,-views}.md`, `docs/CALCULATIONS.md`, `docs/api/API_REFERENCE.md`, `docs/user_guide/REPLICATES.md`
 - **Tests added:** yes. Scoped pytest passed 2020; vitest passed 840; lint and type-check exit 0.
