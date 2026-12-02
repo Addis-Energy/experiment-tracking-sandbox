@@ -286,11 +286,11 @@ An HPHT run is one `base_experiment_id` split across sequential segment experime
 
 | Column | Definition |
 |---|---|
-| `is_chain` | belongs to a chain of ≥ 2 same-letter, same-base experiments linked by parent (variants excluded) |
-| `run_number` | chain members only: the `-N` of the ID after the `-t<days>` token is removed; 1 for the root |
-| `cumulative_day` | chain member: own `time_post_reaction_days` + the sum of each chain ancestor's max primary time; otherwise own `time_post_reaction_days` |
+| `is_chain` | belongs to a chain of ≥ 2 experiments linked by parent with the same base **and** the same letter (`IS NOT DISTINCT FROM`, so a letterless `-N` such as `SERUM_JW_010-2` chains to its stem, as HPHT segments do). Variants are excluded. |
+| `run_number` | chain members only: 1 for the root, else the `-N` of the ID after the `-t<days>` token is removed |
+| `cumulative_day` | chain member: own `time_post_reaction_days` + the sum of each chain ancestor's **last** primary time; otherwise own `time_post_reaction_days` |
 | `cumulative_day_bucket` | `cumulative_day` rounded to 4 dp (= `normalize_timepoint`), the key for "letters share a day" |
-| `h2_to_date_grams_per_ton` | variant: NULL; chain: `SUM(COALESCE(h2_grams_per_ton_yield, 0))` over the chain ordered by `cumulative_day, result_id`; otherwise `h2_grams_per_ton_yield` |
+| `h2_to_date_grams_per_ton` | variant: NULL. Chain member: own `h2_grams_per_ton_yield` + the sum of each ancestor's **last** reading (a NULL ancestor reading adds 0); NULL when the row's own value is NULL, so a missing reading is never invented. Otherwise: `h2_grams_per_ton_yield`. |
 | `h2_to_date_micromoles` | the same rule on `h2_micromoles` |
 | `fe_yield_h2_to_date_pct` | the same rule on `ferrous_iron_yield_h2_pct` |
 | `in_mean` | not outlier, not variant, and not background unless every non-outlier experiment of the group is a background (issue #152 rule) |
@@ -301,7 +301,7 @@ Example (SERUM_Dissolution_004, g/t): a = 9.56 at day 4. Per-run b values 9.93, 
 - The chain walk never steps to the group parent, so a parent with results does not shift any vial's `cumulative_day`. The stored `cumulative_time_post_reaction_days` does include it, so it is not used here.
 - A run spelled without its `-N` (`004b-t2`) is a second root vial, not run 2.
 
-A NULL per-run H₂ adds 0 to a chain's sum. The per-bucket rollup (`v_results_scalar_rollup`) is unchanged and still groups by each vial's own bucket.
+Only an ancestor's last reading counts: within one run the headspace accumulates, so a run sampled twice is not double-counted. The per-bucket rollup (`v_results_scalar_rollup`) is unchanged and still groups by each vial's own bucket.
 
 ---
 

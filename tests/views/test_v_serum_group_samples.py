@@ -201,6 +201,57 @@ def test_bucket_matches_normalize_timepoint(db):
     assert rows[f"{base}b-t7"]["cumulative_day_bucket"] == pytest.approx(normalize_timepoint(5.00004))
 
 
+def test_chain_missing_value_is_null_not_carried(db):
+    """Final review #1: a run with no H2 (pH only, GC pending) and a chain with
+    no Fe yield must give NULL to-date, never 0 or the previous run's sum."""
+    base = "SGV10_004"
+    root = _make(db, f"{base}b-t7")
+    run2 = _make(db, f"{base}b-2-t2")
+    run3 = _make(db, f"{base}b-3-t5")
+    _result(db, root, 7.0, 9.93, 3.3)
+    _result(db, run2, 2.0, None, None)
+    _result(db, run3, 5.0, 1.73, 0.6)
+    rows = _by_id(_rows(db, base))
+    assert rows[f"{base}b-2-t2"]["h2_to_date_grams_per_ton"] is None
+    assert rows[f"{base}b-2-t2"]["h2_to_date_micromoles"] is None
+    # An earlier gap still carries forward as 0: run 3 = 9.93 + 0 + 1.73.
+    assert rows[f"{base}b-3-t5"]["h2_to_date_grams_per_ton"] == pytest.approx(11.66, abs=0.01)
+    assert all(r["fe_yield_h2_to_date_pct"] is None for r in rows.values())
+
+
+def test_run_with_two_results_is_not_double_counted(db):
+    """Final review #2: within one run the headspace accumulates, so only an
+    ancestor's last (max-time) reading counts toward later runs, and a run's
+    own earlier reading is not added to its later one."""
+    base = "SGV11_004"
+    root = _make(db, f"{base}b-t7")
+    run2 = _make(db, f"{base}b-2-t2")
+    _result(db, root, 4.0, 5.0)
+    _result(db, root, 7.0, 9.0)
+    _result(db, run2, 2.0, 3.0)
+    rows = sorted(_rows(db, base), key=lambda r: r["cumulative_day"])
+    assert [(r["cumulative_day"], r["h2_to_date_grams_per_ton"]) for r in rows] == [
+        (4.0, pytest.approx(5.0)), (7.0, pytest.approx(9.0)), (9.0, pytest.approx(12.0)),
+    ]
+
+
+def test_letterless_rerun_chains_to_the_stem(db):
+    """Final review #3: a letterless -N (SERUM_JW_010-2) is a re-run of the stem,
+    as with HPHT segments: it chains, sums, and shares the stem's series."""
+    base = "SGV12_010"
+    stem = _make(db, base)
+    run2 = _make(db, f"{base}-2")
+    _result(db, stem, 7.0, 4.0)
+    _result(db, run2, 3.0, 1.5)
+    rows = _by_id(_rows(db, base))
+    assert rows[f"{base}-2"]["is_chain"] is True
+    assert rows[f"{base}-2"]["run_number"] == 2
+    assert rows[base]["run_number"] == 1
+    assert rows[f"{base}-2"]["cumulative_day"] == pytest.approx(10.0)
+    assert rows[f"{base}-2"]["h2_to_date_grams_per_ton"] == pytest.approx(5.5)
+    assert rows[f"{base}-2"]["series_key"] == base
+
+
 @pytest.mark.parametrize("experiment_id", [
     "SGV9_001a", "SGV9_001a-2-t2", "SGV9_001a-2_Desorption", "SGV9_Dissolution_Exp2",
     "SGV9_pH_002-t3", "SGV9_pH_002",

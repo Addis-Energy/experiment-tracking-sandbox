@@ -61,17 +61,21 @@ The HPHT counterpart of `v_core_flood_samples`, with the same `s` → `w` → fi
 
 One row per **primary result of every experiment**, filtered by `group_id` (`COALESCE(base_experiment_id, experiment_id)`, the `v_results_scalar_rollup` key) when read. Key: `result_id`. **No `experiment_type` filter.** Defined in `database/event_listeners.py` right after `v_hpht_samples`; created by Alembic `969571cd8713`, whose upgrade drops `v_serum_run_samples` and whose downgrade restores it. Startup also drops `v_serum_run_samples` alongside the legacy `v_primary_experiment_results`. Spec: `docs/superpowers/specs/2026-12-02-serum-group-page-design.md`; formulas: `docs/CALCULATIONS.md`, "Serum group values".
 
-- **Chains.** A `WITH RECURSIVE` walk (`anc`) goes up `parent_experiment_fk` from every lettered experiment, but only while the parent has the same base **and** letter. It carries `offset_days`, the sum of each ancestor's max primary time. A chain is a root with ≥ 2 members (a re-run series, see `.claude/rules/MODELS-lineage.md`). Destructive vials link to the group parent, so they are never chains. `depth < 50` guards against a cycle.
+- **Chains.** A `WITH RECURSIVE` walk (`anc`) goes up `parent_experiment_fk` from every non-variant experiment, but only while the parent has the same base **and** the same letter (`IS NOT DISTINCT FROM`).
+  - A letterless `-N` therefore chains to its stem, like HPHT segments; there are 26 such serum re-runs on the 12-01 data.
+  - A lettered vial never walks to the unlettered group parent.
+  - The walk carries each ancestor's **last** primary reading (`lastv`: max time, then highest id) as `off_days` / `off_gpt` / `off_umol` / `off_fe`.
+  - A chain is a root with ≥ 2 members. Destructive vials link to the group parent, so they are never chains. `depth < 50` caps a cycle, though a 2-node cycle would still inflate offsets (deferred minor).
 - **`cumulative_day` never includes the group parent.** It is offset + own time for a chain member, and own time for anything else. This is deliberately not the stored `cumulative_time_post_reaction_days`, which a parent with results shifts.
 - **`is_variant`** reproduces `parse_lineage_fields` step 1 on the `-t`-stripped ID. A test checks the two agree on a list of IDs.
 - **To-date columns:**
   - a variant gets NULL;
-  - a chain member gets `SUM(COALESCE(x, 0))` partitioned by `chain_key`, ordered by `cumulative_day, result_id`;
+  - a chain member gets its own value + the `off_*` sum, and NULL when its own value is NULL (final review 2026-12-02: a running window sum had turned missing readings into 0 or carried values, and double-counted a run sampled twice);
   - anything else gets its own value.
 
-  `chain_key` is the root fk for a chain and `-result_id` otherwise, so non-chain rows never sum.
+  There is no window function.
 - **`in_mean`** uses the same `g` subquery (#152) as `v_results_scalar_rollup`, plus `NOT is_variant`.
-- **`series_key`** is the letter, else the `-t`-stripped ID. The parent and a letterless `-t` set share the stem's series.
+- **`series_key`** is the letter; else the chain root's stripped ID for a chain member; else the row's own `-t`-stripped ID. The parent, its letterless re-runs and a letterless `-t` set all share the stem's series.
 - **Raw columns** are the `SampleRow` fields: dates, tube, H₂ ppm, µmol and g/t, Fe²⁺ yield, pH, conductivity and sampling volume. Quote `"final_conductivity_mS_cm"` and `"sampling_volume_mL"` in raw SQL.
 - **Migration parity.** `tests/models/test_serum_group_samples_view.py` compares `_V_SERUM_GROUP_SAMPLES` to `_VIEWS`. `tests/models/test_serum_run_samples_view.py` now pins `42a6e403aa9f` to the successor's `_V_SERUM_RUN_SAMPLES_OLD`.
 
