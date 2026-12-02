@@ -6,6 +6,7 @@ from datetime import date as CalendarDate
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from database.models.enums import ExperimentStatus, NoteType
+from backend.api.schemas.runs import RunSampleNote
 
 
 class ExperimentCreate(BaseModel):
@@ -330,24 +331,39 @@ class H2BackgroundRollupResponse(BaseModel):
     below_background: Optional[bool] = None
 
 
-class SerumRunSampleResponse(BaseModel):
-    """One row of v_serum_run_samples: a primary result of a lettered serum
-    vial run chain, with the chain's running H2 sums (GET /groups/{base_id}/runs)."""
+class SerumGroupSampleResponse(BaseModel):
+    """One row of v_serum_group_samples plus its notes and ICP elements
+    (GET /groups/{base_id}/samples). H2 to date: a re-run chain's running sum,
+    else the vial's own value; NULL on a treatment variant."""
     result_id: int
     experiment_id: str
-    base_experiment_id: str
-    replicate_label: str
-    chain_root_id: str
-    run_number: int
+    group_id: str
+    replicate_label: Optional[str] = None
+    series_key: str
+    run_number: Optional[int] = None
+    is_chain: bool
+    is_variant: bool
+    is_outlier: bool
+    is_background: bool
+    in_mean: bool
     time_post_reaction_days: Optional[float] = None
-    cumulative_time_post_reaction_days: Optional[float] = None
+    cumulative_day: Optional[float] = None
+    cumulative_day_bucket: Optional[float] = None
     sample_date: Optional[datetime] = None
+    gc_run_date: Optional[datetime] = None
+    sample_tube_number: Optional[int] = None
     h2_concentration: Optional[float] = None
     h2_micromoles: Optional[float] = None
     h2_grams_per_ton_yield: Optional[float] = None
+    ferrous_iron_yield_h2_pct: Optional[float] = None
     final_ph: Optional[float] = None
-    cumulative_h2_micromoles: Optional[float] = None
-    cumulative_h2_grams_per_ton: Optional[float] = None
+    final_conductivity_mS_cm: Optional[float] = None
+    sampling_volume_mL: Optional[float] = None
+    h2_to_date_grams_per_ton: Optional[float] = None
+    h2_to_date_micromoles: Optional[float] = None
+    fe_yield_h2_to_date_pct: Optional[float] = None
+    notes: list[RunSampleNote] = []
+    icp: Optional[dict[str, float]] = None
 
 
 class ReplicateGroupDetailResponse(BaseModel):

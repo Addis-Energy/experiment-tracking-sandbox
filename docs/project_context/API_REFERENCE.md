@@ -22,7 +22,7 @@ Auth: All endpoints require `Authorization: Bearer <firebase-id-token>` header.
 | GET | `/api/experiments/{experiment_id}/replicate-group` | The lettered replicate set (parent + members) this experiment belongs to |
 | GET | `/api/experiments/groups/{base_id}` | Replicate group detail addressed by base-ID string (not an experiment row) — members, shared/divergent conditions, additives summary |
 | GET | `/api/experiments/groups/{base_id}/rollup` | Cross-replicate rollup for the group, addressed by base-ID string; same shape as `/rollup` above |
-| GET | `/api/experiments/groups/{base_id}/runs` | Sequential serum vial runs per letter with cumulative days and H₂, from `v_serum_run_samples`. See below. |
+| GET | `/api/experiments/groups/{base_id}/samples` | Every primary result of the group with cumulative day, H₂ to date, notes and ICP, from `v_serum_group_samples`. See below. |
 | PUT | `/api/experiments/groups/{base_id}/h2-background` | Link the group to a serum H₂ background (issue #144). See below. |
 | DELETE | `/api/experiments/groups/{base_id}/h2-background` | Clear the group's H₂ background link (204). See below. |
 | GET | `/api/experiments/groups/{base_id}/h2-background/rollup` | Background-adjusted H₂ rollup per bucket from `v_results_h2_bkg_adjusted_rollup`. See below. |
@@ -368,26 +368,41 @@ Cross-replicate rollup for the group, addressed the same way as the detail endpo
 
 **Compatibility note:** `GET /{experiment_id}/replicate-group` and `GET /{experiment_id}/rollup` are unchanged (byte-identical responses) — both are now thin wrappers delegating to the same group resolver used by the two endpoints above.
 
-### GET /api/experiments/groups/{base_id}/runs
+### GET /api/experiments/groups/{base_id}/samples
 
-Sequential serum vial runs of the group (2026-12-01), from `v_serum_run_samples`: one row per primary result of each letter's run chain (root vial `SERUM_X_004b-t7`, then `004b-2-t2`, `004b-3-t5`), with cumulative days and running H₂ sums. Ordered by `replicate_label`, `cumulative_time_post_reaction_days`, `result_id`. Math is in `docs/CALCULATIONS.md` ("Serum run values").
+Every primary result of the group's experiments (2026-12-02), from `v_serum_group_samples`, with each result's notes and ICP elements. It feeds the serum group view on the group page and on the Results tab. It replaced `GET /groups/{base_id}/runs`, which has been removed.
+
+**Order:** letterless / parent series first, then letters. Within a series, newest `cumulative_day` first.
+
+**H₂ to date:** a re-run chain (`SERUM_X_004b-t7` → `004b-2-t2` → `004b-3-t5`) sums its runs; any other vial keeps its own value (destructive sampling); a treatment variant gets `null`. Math is in `docs/CALCULATIONS.md` ("Serum group values").
 
 **Auth:** Required (Firebase token)
 
-**Response `200`:** `list[SerumRunSampleResponse]`; `[]` when no letter of the group has a chain of two or more runs (destructively sampled `a-t4`, `a-t7` vials are not a chain).
+**Response `200`:** `list[SerumGroupSampleResponse]`
 ```json
 [
   {
-    "result_id": 1201, "experiment_id": "SERUM_X_004b-2-t2", "base_experiment_id": "SERUM_X_004",
-    "replicate_label": "b", "chain_root_id": "SERUM_X_004b-t7", "run_number": 2,
-    "time_post_reaction_days": 2.0, "cumulative_time_post_reaction_days": 9.0,
-    "sample_date": "2026-11-18T00:00:00-05:00", "h2_concentration": 812.0,
-    "h2_micromoles": 7.5, "h2_grams_per_ton_yield": 7.47, "final_ph": 9.1,
-    "cumulative_h2_micromoles": 17.5, "cumulative_h2_grams_per_ton": 17.40
+    "result_id": 1201, "experiment_id": "SERUM_X_004b-2-t2", "group_id": "SERUM_X_004",
+    "replicate_label": "b", "series_key": "b", "run_number": 2,
+    "is_chain": true, "is_variant": false, "is_outlier": false, "is_background": false, "in_mean": true,
+    "time_post_reaction_days": 2.0, "cumulative_day": 9.0, "cumulative_day_bucket": 9.0,
+    "sample_date": "2026-11-18T00:00:00-05:00", "gc_run_date": null, "sample_tube_number": null,
+    "h2_concentration": 812.0, "h2_micromoles": 7.5, "h2_grams_per_ton_yield": 7.47,
+    "ferrous_iron_yield_h2_pct": null, "final_ph": 9.1, "final_conductivity_mS_cm": null,
+    "sampling_volume_mL": null,
+    "h2_to_date_grams_per_ton": 17.40, "h2_to_date_micromoles": 17.5, "fe_yield_h2_to_date_pct": null,
+    "notes": [{ "id": 77, "note_type": "result_note", "note_text": "gas", "created_by": "master_bulk_upload" }],
+    "icp": null
   }
 ]
 ```
-`run_number` is the `-N` of the ID (1 for the root vial). `time_post_reaction_days` is the run's own duration; `cumulative_time_post_reaction_days` sums the durations along the chain. Every float field and `sample_date` may be `null`; a `null` per-run H₂ adds 0 to the cumulative columns.
+Field notes:
+- `series_key` is the letter, or else the `-t`-stripped ID, so the parent and a letterless `-t` set share a series.
+- `run_number` is set on chain members only.
+- `cumulative_day` counts only the vial's own chain, never the group parent.
+- `cumulative_day_bucket` is that day rounded to 4 dp, which is the key for the cross-letter mean.
+- `in_mean` is false for outliers and variants, and for backgrounds unless the whole group is backgrounds.
+- `icp` is `{element: ppm}` from `ICPResults.all_elements`, or `null`.
 
 **Errors:**
 - `404 Not Found` — same rule as the group detail endpoint.
