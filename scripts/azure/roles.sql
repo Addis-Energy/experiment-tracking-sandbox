@@ -29,6 +29,19 @@
 --
 --   CREATE DATABASE experiments OWNER experiments_app;
 --
+-- Then, still as the admin but connected to experiments (psql -d experiments),
+-- hand over schema public. Azure creates it owned by azure_pg_admin, so without
+-- this the database owner cannot create tables and alembic / pg_restore fail
+-- with "permission denied for schema public" (found in the 2026-12 rehearsal):
+--
+--   ALTER SCHEMA public OWNER TO experiments_app;
+--
+-- Fallback if that is refused:
+--
+--   GRANT USAGE, CREATE ON SCHEMA public TO experiments_app;
+--
+-- Check: \dn+ public shows owner experiments_app.
+--
 -- Then restore as experiments_app (pg_restore --no-owner --no-acl) and run
 -- grants.sql as experiments_app.
 

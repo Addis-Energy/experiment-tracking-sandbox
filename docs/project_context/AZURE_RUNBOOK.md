@@ -42,6 +42,29 @@ echo "$DEFAULT_HOST"
 Wherever this runbook says `<default host>`, use that exact value. It is also
 the GoDaddy CNAME target and a Firebase authorized domain.
 
+**Windows / Git Bash gotchas (all hit during the 2026-12-01/02 rehearsal):**
+- `export MSYS_NO_PATHCONV=1` is in the block above; don't drop it.
+- Ctrl+V does not paste in Git Bash (use Shift+Insert or right-click), and a hidden
+  `read -rs` can silently store an empty value. For a secret such as the Azure
+  `DATABASE_URL`, save it to a temp file in your home folder (not under OneDrive),
+  load it, delete the file, then confirm with a masked echo:
+  ```bash
+  export DATABASE_URL="$(tr -d '\r\n' < ~/azure_url.txt)"; rm ~/azure_url.txt
+  echo "$DATABASE_URL" | sed -E 's#://([^:]+):[^@]+@#://\1:****@#'
+  ```
+  Expected: `postgresql://experiments_app:****@<PG>.postgres.database.azure.com:5432/experiments...`.
+- Run `set +H` before any `psql -c "..."` that contains `!`, or bash history
+  expansion rewrites the command.
+- Redirecting psql output to a file in Git Bash (`psql ... > out.txt`) fails with
+  "stdout is not a tty". Use `psql -o out.txt ...` or run it interactively.
+- Type SQL quotes straight (`'`). Curly quotes copied from a formatted doc break SQL.
+- [PS] `PGSSLMODE=require` (set for Azure) breaks any later **localhost** psql with
+  "server does not support SSL". Clear it first: `$env:PGSSLMODE = $null`.
+- Never write snapshots, dumps or scratch files into the lab PC deploy folder
+  (`...\07_Software\addis_energy_research_prod\experiment-tracking-sandbox`;
+  `docs/deployment/PRODUCTION_DEPLOYMENT.md`): `update.ps1` runs `git clean -fd` and
+  deletes untracked files. Use `C:\Backups\experiments`.
+
 **Two resource groups.** The app and the database live apart:
 - `$APP_RG` (`DataApplication-web`, East US): every `az webapp`, `appservice`,
   `storage` and `monitor` command.
@@ -86,7 +109,7 @@ backup password.** `backup.ps1` no longer carries a hard-coded password. It read
    in another account's `%APPDATA%`; "password authentication failed" means the
    password in the line is wrong.
 4. After the first `update.ps1` run that brings this branch onto the lab PC, check
-   the next morning's backup. The backup task runs at 01:00 and the update at 02:00,
+   the next morning's backup. The backup task runs at 00:00 and the update at 01:00,
    so the first backup on the new script is the night *after* the update:
    ```powershell
    Get-Content C:\Logs\experiment-tracker\backup.log -Tail 5
@@ -247,8 +270,12 @@ private endpoints) are not changed by the script.
    If this fails: the federated credential subject must equal the token's
    subject exactly, which here is the immutable form
    `repo:Addis-Energy@<owner-id>/experiment-tracking-sandbox@<repo-id>:ref:refs/heads/main`
-   (step 2b reads it from GitHub). The very first deploy needs the empty-schema restore below first, so a
-   migration failure here before step R1.3 is expected; rerun after the restore.
+   (step 2b reads it from GitHub). The very first deploy needs the restore below
+   first, so a migration failure here before step R1.3 is expected; rerun after the
+   restore. In particular, view-creation errors such as "relation experiments does
+   not exist" are expected on an empty database. "permission denied for schema
+   public" is not: it means the schema-ownership step in R1.2 was skipped (Azure
+   creates `public` owned by `azure_pg_admin`); run it, then redeploy.
 
 ### R1.1 Dump the lab PC
 
@@ -295,10 +322,19 @@ export PGPASSWORD PGUSER=addisadmin PGDATABASE=postgres
   cat scripts/azure/roles.sql
 } | psql -v ON_ERROR_STOP=1 -f -
 psql -c "CREATE DATABASE experiments OWNER experiments_app;"
+# Azure creates schema public owned by azure_pg_admin, so the database owner
+# cannot create tables in it. Hand it to experiments_app (connected to experiments):
+psql -d experiments -c "ALTER SCHEMA public OWNER TO experiments_app;"
+psql -d experiments -c '\dn+ public'
 unset APP_PW BACKUP_PW PGPASSWORD
 ```
 
-Expected: no errors; `CREATE DATABASE`. `roles.sql` ends with
+Expected: no errors; `CREATE DATABASE`, `ALTER SCHEMA`, and `\dn+ public` shows owner
+`experiments_app`. Without the schema step, alembic and `pg_restore` fail with
+"permission denied for schema public" (found in the rehearsal). If `ALTER SCHEMA` is
+refused, the fallback is
+`psql -d experiments -c "GRANT USAGE, CREATE ON SCHEMA public TO experiments_app;"`.
+`roles.sql` ends with
 `GRANT experiments_app TO CURRENT_USER`, which is what lets the admin create the
 database owned by the app role. Keep both passwords in your password manager; the
 app one goes into `DATABASE_URL`, the backup one into the lab PC `pgpass.conf`
@@ -349,13 +385,25 @@ and every researcher login get it through membership.
 
 ### R1.5 Start the app; snapshot and diff
 
+`verify_migration.py snapshot` refuses to run (exit 1, "DATABASE_URL is unset or
+empty") unless `DATABASE_URL` is exported in the shell. It no longer falls back to
+`.env`, which on a dev machine is the dev DB (the rehearsal once diffed against it
+by accident). Its first line is `database: host=... database=... user=... (password
+masked)`. **Check that printed host before trusting a snapshot or a diff:**
+`localhost` for BEFORE, `<PG>.postgres.database.azure.com` for AFTER.
+
 1. Redeploy or restart the web app (`az webapp restart -g "$APP_RG" -n "$APP"`). Open
    `https://<default host>` (Section 0). Expected: the sign-in page loads.
-2. Snapshot the lab PC (BEFORE), [PS] on the lab PC with `DATABASE_URL` set in the
-   shell to the local DB:
+2. Snapshot the lab PC (BEFORE), [PS] on the lab PC, from the deploy folder, with
+   `DATABASE_URL` set in the shell to the local DB. Clear `PGSSLMODE` first if this
+   window set it for Azure. Write the output to `C:\Backups\experiments`, never the
+   deploy folder (`update.ps1` cleans untracked files):
    ```powershell
-   .venv\Scripts\python scripts\verify_migration.py snapshot --out before.json
+   $env:PGSSLMODE = $null
+   .venv\Scripts\python scripts\verify_migration.py snapshot `
+     --out C:\Backups\experiments\before.json
    ```
+   Expected: first line `database: host=localhost database=experiments ...`.
 3. Snapshot Azure (AFTER). `--check-blobs` is required for the AFTER side or `diff`
    fails with "photo refs not checked" (do this after R1.6 so the photo refs
    exist; before R1.6 expect missing-blob findings). The check uses the configured
@@ -364,13 +412,16 @@ and every researcher login get it through membership.
    `AZURE_STORAGE_ACCOUNT_URL` (and be `az login`ed):
    ```bash
    export PHOTO_STORAGE=blob AZURE_STORAGE_ACCOUNT_URL=https://<STORAGE>.blob.core.windows.net
-   # DATABASE_URL: set it without echoing it, e.g. read -rs DATABASE_URL; export DATABASE_URL
+   # DATABASE_URL: load it from a temp file and check the masked echo (Section 0)
    .venv/Scripts/python scripts/verify_migration.py snapshot --out after.json \
      --check-blobs
    .venv/Scripts/python scripts/verify_migration.py diff before.json after.json
    ```
-   Expected: `OK` and exit code 0. The AFTER snapshot's timezone must be
-   `America/New_York`.
+   Copy `before.json` from the lab PC's `C:\Backups\experiments` (it holds only
+   counts, no data) if you snapshot AFTER on another machine.
+   Expected: the AFTER snapshot's first line shows
+   `host=<PG>.postgres.database.azure.com`; `diff` prints `OK`, exit code 0. The
+   AFTER snapshot's timezone must be `America/New_York`.
    If this fails: the diff lists each problem (row counts, view definitions, photo
    refs, timezone). Row-count differences mean the lab PC changed between dump and
    snapshot: that is normal in a rehearsal with no freeze, so re-snapshot the lab
@@ -379,33 +430,49 @@ and every researcher login get it through membership.
 
 ### R1.6 Photo migration
 
-Run on the lab PC (or whichever machine has the SharePoint photo folder), with
+Run from **Mat's PC**, which syncs the SharePoint photo folder (this is how the
+rehearsal ran it; the lab PC works too if it has the folder and the Azure CLI). Use
 shell-only env vars (never in a `.env`): `DATABASE_URL` (Azure, `experiments_app`),
 `PHOTO_STORAGE=blob`, `AZURE_STORAGE_ACCOUNT_URL`. Blob auth is `az login` as Mat
-(DefaultAzureCredential), so the Azure CLI must be installed on the lab PC first
-(`winget install Microsoft.AzureCLI`, then open a new shell and `az login`).
+(DefaultAzureCredential).
 
-1. Path mapping. In the dev DB copy, the rows point at
-   `C:\Users\LabPC\Addis Energy\All Company - Addis Energy\07_Software\addis_energy_research\uploads\sample_photos\...`
-   but the synced files live in
-   `...\07_Software\addis_energy_research_prod\sample_photos`. Check the real
-   layout on the lab PC first, then pass `--map OLD_PREFIX=NEW_PREFIX`. On the dev
-   copy that mapping moved 226 of 227 rows.
-1b. Row id=1 points at Mat's personal OneDrive. Copy that one file to the lab PC
-   and map its folder too, so all 227 photos resolve. From Mat's machine, copy
-   `img_6784_720.jpg` from
-   `C:\Users\MathewHearl\OneDrive - Addis Energy\Documents\0x_Software\experiment_tracking\uploads\sample_photos\`
-   into `C:\Backups\experiments\photo_id1\` on the lab PC (via OneDrive/SharePoint
-   or a USB stick). Every run below then takes a second `--map`:
-   `--map "C:\Users\MathewHearl\OneDrive - Addis Energy\Documents\0x_Software\experiment_tracking\uploads\sample_photos=C:\Backups\experiments\photo_id1"`
-   (use the prefix exactly as the dry run prints it for id=1 if it differs).
+1. Find the OLD prefixes. Connected to Azure (after the restore), list every
+   distinct folder the rows point at:
+   ```sql
+   SELECT substring(file_path from '^(.*sample_photos)') AS old_prefix, count(*)
+   FROM sample_photos GROUP BY 1 ORDER BY 2 DESC;
+   ```
+   Expected (rehearsal, 227 rows), two prefixes:
+   - `C:\Users\LabPC\Addis Energy\All Company - Addis Energy\07_Software\addis_energy_research\uploads\sample_photos` (226)
+   - `C:\Users\MathewHearl\OneDrive - Addis Energy\Documents\0x_Software\experiment_tracking\uploads\sample_photos` (1, id=1)
+   A new prefix on switch day means someone uploaded from another machine; map it
+   too or review it with Mat.
+1b. Both prefixes map to the **same** NEW root: the synced
+   `...\07_Software\addis_energy_research_prod\sample_photos` folder as it appears on
+   this machine. id=1's file (`img_6784_720.jpg`) is already stored there. So every
+   run below takes two `--map`s with the same right-hand side:
+   `--map "<LabPC prefix>=<synced sample_photos>" --map "<Mat OneDrive prefix>=<synced sample_photos>"`.
+   Rows stored without a sample subfolder (id=1 `img_6784_720.jpg`, and
+   `IMG_4154.jpg`) need their files at the **top level** of `sample_photos`. Do not
+   reorganize `sample_photos` until after the switch-day `--apply`.
 2. Set the SharePoint photo folder to "Always keep on this device". A dry run never
    reads bytes, so online-only file errors only appear under `--apply`.
-3. Dry run:
+3. Dry run, stderr to a file so missing files can be reconciled:
    ```powershell
-   .venv\Scripts\python scripts\migrate_photos_to_blob.py --map "<OLD>=<NEW>" `
-     --map "<ID1_OLD>=C:\Backups\experiments\photo_id1"
+   .venv\Scripts\python scripts\migrate_photos_to_blob.py `
+     --map "<LabPC prefix>=<synced sample_photos>" `
+     --map "<Mat OneDrive prefix>=<synced sample_photos>" 2> C:\Backups\experiments\photos_dry.txt
    ```
+   Reconcile in Git Bash: count the misses, then look each file name up in a listing
+   of the synced folder:
+   ```bash
+   grep -c MISSING /c/Backups/experiments/photos_dry.txt
+   find "<synced sample_photos>" -type f > /c/Backups/experiments/photo_files.txt
+   grep -i "<missing file name>" /c/Backups/experiments/photo_files.txt
+   ```
+   A missing file found elsewhere in the listing usually means a prefix or layout
+   difference: fix the `--map` (or step 1b's top-level rule) and dry-run again.
+   Review anything still missing with Mat before `--apply`.
    The first lines print the target: `database: host=... database=...` and
    `photo store: blob <account URL> container=sample-photos`. **Check the printed
    target is Azure before `--apply`** (host ends `.postgres.database.azure.com`).
@@ -413,9 +480,11 @@ shell-only env vars (never in a `.env`): `DATABASE_URL` (Azure, `experiments_app
    with Mat. Exit code 1 means something is missing or failed.
 4. Apply:
    ```powershell
-   .venv\Scripts\python scripts\migrate_photos_to_blob.py --apply --map "<OLD>=<NEW>" `
-     --map "<ID1_OLD>=C:\Backups\experiments\photo_id1"
+   .venv\Scripts\python scripts\migrate_photos_to_blob.py --apply `
+     --map "<LabPC prefix>=<synced sample_photos>" `
+     --map "<Mat OneDrive prefix>=<synced sample_photos>"
    ```
+   Rehearsal: 227 moved / 0 missing / 0 failed in 2m21s.
    `--apply` refuses (exit 1, nothing written) unless `PHOTO_STORAGE=blob`.
    Expected: every row moved, `missing` empty, exit 0. Blob names are
    `<sample_id>/<stem>_<uuid8><ext>` in the private `sample-photos` container.
@@ -437,9 +506,14 @@ shell-only env vars (never in a `.env`): `DATABASE_URL` (Azure, `experiments_app
    ```
    Expected: equal values on both sides, and the UI shows the same calendar date
    on both.
+   This can be checked from Mat's PC: run the query against Azure, and compare the
+   UI date in both apps in the browser. The lab PC's local DB is not reachable
+   remotely, so its stored value needs a psql session on the lab PC (or rely on
+   the lab PC UI date).
    If this fails: check the `timezone` server parameter and the app setting
-   `TZ=America/New_York`; restart the app after changing either. Delete the test
-   rows on both sides afterward.
+   `TZ=America/New_York`; restart the app after changing either.
+3. Delete the test experiments on both sides through the app's **Delete** button,
+   not SQL (the app removes dependent rows and logs the change).
 
 ### R1.8 RF5: views readable after an app restart
 
@@ -671,9 +745,15 @@ by 2026-12-02. Rehearsal timings tell you how long the freeze will be.
      ```bash
      psql -c "DROP DATABASE experiments WITH (FORCE);" \
           -c "CREATE DATABASE experiments OWNER experiments_app;"
+     # Before the restore: Azure recreates public owned by azure_pg_admin (R1.2)
+     psql -d experiments -c "ALTER SCHEMA public OWNER TO experiments_app;"
+     psql -d experiments -c '\dn+ public'
      ```
-     Expected: `DROP DATABASE`, `CREATE DATABASE`. (Roles are kept; no need to rerun
-     `roles.sql`. `WITH (FORCE)` ends any leftover session, e.g. a researcher's psql.)
+     Expected: `DROP DATABASE`, `CREATE DATABASE`, `ALTER SCHEMA`; `\dn+ public` shows
+     owner `experiments_app`. (Roles are kept; no need to rerun `roles.sql`.
+     `WITH (FORCE)` ends any leftover session, e.g. a researcher's psql.) Skipping the
+     schema step makes the restore fail with "permission denied for schema public";
+     fallback as in R1.2.
    - Do R1.1 (dump), R1.3 (restore, timed), R1.4 (grants), R1.6 (photo `--apply`,
      timed) and R1.5 (BEFORE and AFTER snapshots, `diff`). The restore resets every
      photo row to its local path, so **all ~227 photos are uploaded again**, not
@@ -683,8 +763,9 @@ by 2026-12-02. Rehearsal timings tell you how long the freeze will be.
      The BEFORE snapshot runs after the service stopped, so counts must match
      exactly. The AFTER snapshot needs `DATABASE_URL`, `PHOTO_STORAGE=blob` and
      `AZURE_STORAGE_ACCOUNT_URL` all set (R1.5). Before the photo `--apply`, check
-     the printed target is Azure (R1.6 step 3), and pass both `--map`s (R1.6 step
-     1b).
+     the printed target is Azure (R1.6 step 3), re-run the R1.6 step 1 prefix query,
+     and pass both `--map`s (R1.6 step 1b). Before each snapshot, check its printed
+     `host=` line (R1.5).
    - Start the web app: `az webapp start -g "$APP_RG" -n "$APP"`.
    Expected: `diff` prints `OK`.
    One exception: if the only problem `diff` reports is `unresolved photo ids: [...]`

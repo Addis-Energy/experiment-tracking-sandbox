@@ -9,6 +9,15 @@
 
 This guide covers deploying the Experiment Tracking System on the lab PC as a Windows service accessible to all users on the LAN.
 
+**The actual lab PC (checked during the 2026-12-01/02 rehearsal):**
+- Deploy folder (the checkout `update.ps1` pulls into; SharePoint-synced):
+  `C:\Users\LabPC\Addis Energy\All Company - Addis Energy\07_Software\addis_energy_research_prod\experiment-tracking-sandbox`.
+  It is **not** `C:\Apps\experiment-tracking`; the commands below say `<deploy folder>`.
+- Schedule: the `ExperimentTrackerBackup` task runs at **00:00**, the
+  `ExperimentTrackerUpdate` task at **01:00** (not the `setup.ps1` default of 02:00).
+- Never write snapshots, dumps or scratch files into the deploy folder: `update.ps1`
+  runs `git clean -fd`, which deletes untracked files. Use `C:\Backups\experiments`.
+
 ## Prerequisites
 
 Before starting, ensure the following are installed and running on the lab PC:
@@ -26,8 +35,8 @@ Before starting, ensure the following are installed and running on the lab PC:
 ### 1. Clone the repository
 
 ```powershell
-git clone https://github.com/mathew-h/experiment-tracking-sandbox.git C:\Apps\experiment-tracking
-cd C:\Apps\experiment-tracking
+git clone https://github.com/Addis-Energy/experiment-tracking-sandbox.git "<deploy folder>"
+cd "<deploy folder>"
 ```
 
 ### 2. Create `.env` with production values
@@ -101,7 +110,7 @@ http://<lab-pc-hostname>:8000
 
 ## Updating the App
 
-Right-click `update.ps1` at the repo root and choose **Run with PowerShell**, or wait for the nightly scheduled update (runs at 02:00 by default).
+Right-click `update.ps1` at the repo root and choose **Run with PowerShell**, or wait for the nightly scheduled update (01:00 on the lab PC; `setup.ps1` defaults to 02:00).
 
 The script automatically detects what changed (Python dependencies, database migrations, frontend files) and only rebuilds what is needed, then restarts the service.
 
@@ -142,7 +151,7 @@ Two details in that script are load-bearing and must not be "simplified":
 
 ### If a deploy fails on `git pull`
 
-The script now recovers on its own, but to do it by hand — from `C:\Apps\experiment-tracking`:
+The script now recovers on its own, but to do it by hand — from the deploy folder (top of this guide):
 
 ```powershell
 git stash list                 # anything already stashed? archive it before touching anything
@@ -188,7 +197,7 @@ New users must register at `http://<lab-pc-hostname>:8000` with an `@addisenergy
 
 **Create a user directly (admin only):**
 ```powershell
-cd C:\Apps\experiment-tracking
+cd "<deploy folder>"
 .venv\Scripts\python scripts\manage_users.py create user@addisenergy.com TempPassword123 "Display Name"
 ```
 
