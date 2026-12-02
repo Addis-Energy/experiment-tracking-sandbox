@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Snapshot a database and diff two snapshots to prove a migration lost nothing.
 
-Usage (run from project root; uses DATABASE_URL):
+Usage (run from project root; snapshot needs DATABASE_URL exported in the
+environment and refuses the .env fallback; it prints the target host first):
   python scripts/verify_migration.py snapshot --out before.json [--check-blobs]
   python scripts/verify_migration.py diff before.json after.json
 """
@@ -16,7 +17,9 @@ import click
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Connection
 
-from scripts.migrate_photos_to_blob import is_local_ref
+# `database` (and anything importing it) is imported lazily: its import runs
+# load_dotenv(), which silently fills an unset DATABASE_URL with the .env (dev)
+# database, and crashes on an empty one, before snapshot_cmd can refuse.
 
 EXPECTED_TIMEZONE = "America/New_York"
 
@@ -27,6 +30,7 @@ def snapshot(
 ) -> dict:
     from database import Base
     from database.event_listeners import _VIEWS
+    from scripts.migrate_photos_to_blob import is_local_ref
 
     prep = conn.dialect.identifier_preparer
     tables = {}
@@ -112,13 +116,25 @@ def cli() -> None:
 @click.option("--check-blobs", is_flag=True,
               help="Verify each photo ref exists in the photo store.")
 def snapshot_cmd(out: str, check_blobs: bool) -> None:
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        click.echo(
+            "DATABASE_URL is unset or empty in the environment; refusing to "
+            "run (the .env fallback is the dev database). Export the target "
+            "DATABASE_URL and re-run.",
+            err=True,
+        )
+        sys.exit(1)
+    engine = create_engine(database_url)
+    url = engine.url
+    click.echo(f"database: host={url.host} database={url.database} "
+               f"user={url.username} (password masked)")
     checker = None
     if check_blobs:
         from backend.config.settings import get_settings
         from backend.services.photo_storage import get_photo_store
 
         checker = get_photo_store(get_settings()).exists
-    engine = create_engine(os.environ["DATABASE_URL"])
     with engine.connect() as conn:
         snap = snapshot(conn, checker)
     with open(out, "w", encoding="utf-8") as fh:

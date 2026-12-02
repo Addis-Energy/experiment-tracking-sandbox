@@ -3419,3 +3419,16 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Files changed:** `database/event_listeners.py`, `alembic/versions/969571cd8713_serum_group_samples_view.py`, `backend/services/serum_group_samples.py` (was `serum_runs.py`), `backend/api/{routers,schemas}/experiments.py`, `frontend/src/components/serum/*`, `frontend/src/components/results/{RunSamplesTable.tsx,sampleRows.ts}`, `frontend/src/pages/ReplicateGroup/index.tsx`, `frontend/src/pages/ExperimentDetail/ResultsTab.tsx`, `frontend/src/components/experiments/ExperimentRecordHeader.tsx`, `frontend/src/api/experiments.ts`, tests, `.claude/rules/MODELS{,-views}.md`, `docs/CALCULATIONS.md`, `docs/api/API_REFERENCE.md`, `docs/user_guide/REPLICATES.md`
 - **Tests added:** yes. Scoped pytest passed 2020; vitest passed 840; lint and type-check exit 0.
 - **Decision logged:** no (recorded in the spec)
+
+## 2026-12-02 | inline — Fold Azure rehearsal findings into runbook (#196)
+- **Why:** the 2026-12-01/02 rehearsal found a blocking schema-ownership gap, wrong lab PC facts, Git Bash pitfalls, and that `verify_migration.py` silently diffed against the dev DB once. All fixed before the 2026-12-03 switch.
+- **Files changed:**
+  - `scripts/verify_migration.py` — `snapshot` refuses (exit 1) when `DATABASE_URL` is unset or empty in the environment and prints `database: host=... database=... user=... (password masked)` first; `database` and `migrate_photos_to_blob` are imported lazily so `load_dotenv()` can no longer fill or crash on the variable before the check
+  - `tests/services/test_verify_migration.py` — refusal (empty, blank, unset; no file written) and masked first line
+  - `scripts/azure/roles.sql` — documents `ALTER SCHEMA public OWNER TO experiments_app;` after `CREATE DATABASE` (fallback `GRANT USAGE, CREATE`)
+  - `docs/deployment/AZURE_RUNBOOK.md` — schema step in R1.2 and R2 step 3 with Expected `\dn+ public`; R1.0 step 6 failure notes; Section 0 Windows/Git Bash gotchas; backup 00:00 / update 01:00; R1.5 printed-host check and outputs in `C:\Backups\experiments`; R1.6 as run (prefix query, both prefixes to the synced `_prod\sample_photos`, top-level files, reconciliation recipe, 227/0/0 in 2m21s); R1.7 from Mat's PC, delete via the app
+  - `docs/deployment/PRODUCTION_DEPLOYMENT.md` — real lab PC deploy folder, schedule, no scratch files in the deploy folder, Addis-Energy clone URL
+  - `docs/superpowers/specs/2026-11-17-azure-migration-design.md` — §5.3 production photo count; §7 schema ownership, rehearsal results, lab PC facts
+- **Not changed:** `STARTUP_GUIDE.md` still uses `C:\Apps\experiment-tracking` and 02:00 as the generic `setup.ps1` defaults.
+- **Tests added:** yes. `tests/services/test_verify_migration.py` passed 8.
+- **Decision logged:** no (recorded in the spec)

@@ -145,7 +145,7 @@ Rough cost: about $66/month list as built (§7): Postgres about $53, App Service
 
 - **New photos:** uploads go to Blob Storage and deletes remove the blob. `sample_photos.file_path` stores the blob name. There is no schema change: the column stays text.
 - **Storage backend is chosen by config:** local disk (the default; used in dev and tests, so neither needs Azure) or Blob (production).
-- **What exists today.** The dev copy of prod (2026-10-26) has 227 `sample_photos`, 363 `result_files` and 3 `analysis_files` rows. Almost all point to `C:\Users\LabPC\Addis Energy\All Company - Addis Energy\07_Software\addis_energy_research\...`, a SharePoint-synced folder from the old Streamlit app, so the files themselves are safe in SharePoint. One photo row points to a path in Mat's own OneDrive. The plan records the prod counts at the rehearsal.
+- **What exists today.** The dev copy of prod (2026-10-26) has 227 `sample_photos`, 363 `result_files` and 3 `analysis_files` rows. Almost all point to `C:\Users\LabPC\Addis Energy\All Company - Addis Energy\07_Software\addis_energy_research\...`, a SharePoint-synced folder from the old Streamlit app, so the files themselves are safe in SharePoint. One photo row points to a path in Mat's own OneDrive. **Production has 227 sample photos** (confirmed at the 2026-12-01/02 rehearsal: 226 under the LabPC prefix, 1 under Mat's OneDrive). R1.6 migrated all 227 to Blob (0 missing, 0 failed), run from Mat's PC with both prefixes mapped to the synced `addis_energy_research_prod\sample_photos` folder.
 - **Existing photos move to Blob** (Mat, 2026-11-17). A committed, re-runnable script handles them:
   1. For each `sample_photos` row, read the file from the SharePoint-synced folder on the lab PC (or any machine with that folder synced).
   2. Upload it under the same blob naming as new uploads (`<sample_id>/<stem>_<uuid8><ext>`).
@@ -279,6 +279,7 @@ The portal wizard defaulted to General Purpose D4ds_v5 with HA and Premium SSD v
 - Extensions `pg_trgm` and `uuid-ossp` were created as `experiments_app`.
 - Researcher logins on request: `CREATE ROLE <name> LOGIN IN ROLE reporting_reader`, then `\password <name>`, plus a firewall rule named after the person (`scripts/azure/grant_db_access.sh`).
 - After each restore, once: `GRANT SELECT ON ALL TABLES` and `ON ALL SEQUENCES IN SCHEMA public TO reporting_reader` (`grants.sql`).
+- **Schema `public` ownership (found in the rehearsal, 2026-12-01/02).** Azure creates `public` in a new database owned by `azure_pg_admin`, so the database owner `experiments_app` could not create tables: alembic and `pg_restore` failed with "permission denied for schema public". After every `CREATE DATABASE experiments`, the admin runs `ALTER SCHEMA public OWNER TO experiments_app;` connected to `experiments` (fallback `GRANT USAGE, CREATE ON SCHEMA public TO experiments_app;`). It is in `roles.sql`, runbook R1.2 and R2 step 3.
 
 **App Service `addisenergy-lab`**
 - Linux, Python 3.13, Basic B1 (1.75 GB), plan `ASP-DataApplicationweb-9034`, resource group `DataApplication-web`, East US, about $12.41/month. Application Insights is on (`addisenergy-lab`).
@@ -286,6 +287,20 @@ The portal wizard defaulted to General Purpose D4ds_v5 with HA and Premium SSD v
 - Basic-auth publishing is disabled. The portal's continuous deployment is **not** enabled: its generated workflow neither builds the frontend nor runs migrations, so `.github/workflows/deploy-azure.yml` is used instead.
 
 **GitHub.** The repo was transferred to `Addis-Energy/experiment-tracking-sandbox` (Free organization) on 2026-11-23, before any OIDC credential exists.
+
+**Rehearsal results (2026-12-01/02; full table in issue #196):**
+
+| Step | Result |
+|---|---|
+| Lab PC dump | 3.92 MB in 0.7 s |
+| Restore (R1.3) | 23 s |
+| Photo `--apply` (R1.6) | 2m21s; 227 moved / 0 missing / 0 failed |
+| Row counts | all equal except `modifications_log` 215902 → 215901 (a lab PC edit after the dump; no freeze) |
+| Deploy | green after the schema-ownership fix; alembic at `969571cd8713` |
+
+The freeze on switch day is therefore dominated by the photo upload (about 2½ minutes), plus the dump, restore, grants and the two snapshots.
+
+Lab PC facts confirmed in the rehearsal: the deploy folder is the SharePoint-synced `...\07_Software\addis_energy_research_prod\experiment-tracking-sandbox` (not `C:\Apps\experiment-tracking`), and its tasks run at 00:00 (backup) and 01:00 (update). `verify_migration.py snapshot` now refuses to run without `DATABASE_URL` in the environment and prints its target host first, because the `.env` fallback once diffed against the dev DB.
 
 **Still open** (runbook R1.0 unless noted):
 1. App Service configuration:
