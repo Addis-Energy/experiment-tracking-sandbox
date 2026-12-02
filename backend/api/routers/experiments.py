@@ -30,7 +30,7 @@ from backend.api.schemas.experiments import (
     ReplicateGroupMemberDetail, ReplicateGroupDetailResponse, ReplicateLetterGroup,
     ReplicateCreateRequest, ReplicateCreateResponse,
     H2BackgroundLinkResponse, H2BackgroundSetRequest, H2BackgroundRollupResponse,
-    SerumRunSampleResponse,
+    SerumGroupSampleResponse,
     DeleteImpactResponse, ExperimentDeletedResponse, ExperimentExportRequest,
 )
 from backend.services.replicate_groups import (
@@ -44,7 +44,7 @@ from backend.services import icp_series
 from backend.services import result_entry_service as result_entry
 from backend.services.core_flood_service import is_core_flood
 from backend.services import h2_background as h2_bkg
-from backend.services import serum_runs
+from backend.services.serum_group_samples import group_samples
 from database.models.results import ExperimentalResults, ScalarResults
 from database.models.chemicals import Compound, ChemicalAdditive
 from database.models.conditions import ExperimentalConditions
@@ -682,21 +682,22 @@ def get_group_rollup(
     return [RollupTimepointResponse(**dict(r)) for r in rows]
 
 
-@router.get("/groups/{base_id}/runs", response_model=list[SerumRunSampleResponse])
-def get_group_runs(
+@router.get("/groups/{base_id}/samples", response_model=list[SerumGroupSampleResponse])
+def get_group_samples(
     base_id: str,
     db: Session = Depends(get_db),
     current_user: FirebaseUser = Depends(verify_firebase_token),
-) -> list[SerumRunSampleResponse]:
-    """Sequential serum vial runs of a group (v_serum_run_samples).
+) -> list[SerumGroupSampleResponse]:
+    """Every primary result of a group's experiments (v_serum_group_samples).
 
-    One row per primary result of each letter's run chain (root vial, -2, -3,
-    ...), with cumulative days and running H2 sums. Ordered by letter, then
-    cumulative day, then result id. Empty list when no letter has a chain.
+    Each row carries its cumulative day and H2 to date (a re-run chain sums
+    its runs; any other vial keeps its own value), the mean flag, and the
+    result's notes and ICP elements. Letterless / parent series first, then
+    letters; newest cumulative day first within a series.
     """
     if not group_exists(db, base_id):
         raise HTTPException(status_code=404, detail="Replicate group not found")
-    return [SerumRunSampleResponse(**dict(r)) for r in serum_runs.run_rows(db, base_id)]
+    return [SerumGroupSampleResponse(**r) for r in group_samples(db, base_id)]
 
 
 @router.put("/groups/{base_id}/h2-background", response_model=H2BackgroundLinkResponse)

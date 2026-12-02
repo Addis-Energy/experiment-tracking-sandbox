@@ -143,6 +143,7 @@ describe('experiment deletion from the detail page', () => {
     // an eviction by the deleted experiment ID cannot reach them.
     queryClient.setQueryData(['replicate-group-detail', 'SERUM_050_BASE'], { member_count: 3 })
     queryClient.setQueryData(['group-h2-bkg-rollup', 'SERUM_050_BASE'], [])
+    queryClient.setQueryData(['replicate-group-samples', 'SERUM_050_BASE'], [])
     queryClient.setQueryData(['experiment-icp', 'SERUM_050_SIBLING'], { rows: [], segment_starts: [] })
     const removeSpy = vi.spyOn(queryClient, 'removeQueries')
     const user = userEvent.setup()
@@ -159,6 +160,7 @@ describe('experiment deletion from the detail page', () => {
     for (const key of [
       ['replicate-group-detail', 'SERUM_050_BASE'],
       ['group-h2-bkg-rollup', 'SERUM_050_BASE'],
+      ['replicate-group-samples', 'SERUM_050_BASE'],
       ['experiment-icp', 'SERUM_050_SIBLING'],
     ]) {
       await waitFor(() => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true))

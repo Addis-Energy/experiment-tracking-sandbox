@@ -1177,44 +1177,94 @@ _VIEWS = [
     """),
 
     # ------------------------------------------------------------------
-    # v_serum_run_samples (2026-12-01, serum sequential runs)
-    # One row per primary result of a lettered serum vial that belongs to a
-    # run chain: the root vial (SERUM_X_004b-t7, run 1) and its re-runs after
-    # a recrimp (004b-2-t2 -> parent root, 004b-3-t5 -> parent 004b-2-t2),
-    # linked by parent_experiment_fk (database/lineage_utils.py
-    # ::find_letter_run_parent). No experiment_type filter: membership is
-    # letter + chain.
-    # anc walks parent_experiment_fk upward from every lettered experiment
-    # while the parent has the same base_experiment_id AND replicate_label;
-    # the deepest ancestor is chain_root_fk (the experiment itself when it has
-    # no such parent). depth < 50 guards against a parent cycle. Only chains
-    # with >= 2 experiments are kept, so a letter of destructive vials
-    # (a-t4, a-t7, each linked to the group parent) has no rows.
-    # run_number: the -N of experiment_id after the '-t<days>' token is peeled
-    # off (TIMEPOINT_TOKEN_SQL_PATTERN); 1 for the root (no -N).
-    # H2 basis: each run's H2 is incremental (headspace refreshed at the
-    # recrimp), so the running sums over the chain, ordered by
-    # cumulative_time_post_reaction_days then result_id, are the vial's H2 to
-    # date. A NULL per-run value adds 0.
+    # v_serum_group_samples (2026-12-02, serum group page rework; replaces
+    # v_serum_run_samples). One row per primary result of EVERY experiment,
+    # keyed for a group by group_id = COALESCE(base_experiment_id,
+    # experiment_id) (the v_results_scalar_rollup key). No experiment_type
+    # filter. Spec: docs/superpowers/specs/2026-12-02-serum-group-page-design.md
+    # is_variant mirrors experiment_id_parser.parse_lineage_fields step 1 on
+    # the '-t'-stripped ID: the last '_' segment is a treatment unless it is a
+    # letter-suffixed index (^[0-9]+[a-z]$), all digits, or contains '-', and
+    # the remainder still has an underscore. A test pins the agreement.
+    # Chains (re-runs): anc walks parent_experiment_fk upward from every
+    # non-variant experiment while the parent has the same base_experiment_id
+    # and the SAME replicate_label (IS NOT DISTINCT FROM, so a letterless -N
+    # chains to the stem as with HPHT segments, while a lettered vial never
+    # walks to the unlettered group parent: design decision 13). It carries,
+    # per ancestor, its LAST primary reading (max time, then highest id):
+    # off_days += that time, off_gpt/off_umol/off_fe += that value (a NULL
+    # adds 0). A chain is a root with >= 2 members. depth < 50 caps a cycle.
+    # cumulative_day: chain member = off_days + own time; else own time.
+    # cumulative_day_bucket rounds it to 4 dp (= normalize_timepoint).
+    # H2 to date: variant -> NULL; chain member -> own value + off_* (NULL
+    # when its own value is NULL, so a missing reading is never invented);
+    # anything else -> its own value (destructive sampling: the vial already
+    # holds everything since day 0). Only an ancestor's last reading counts,
+    # so a run with several readings is not double-counted.
+    # in_mean follows the #152 rule used by v_results_scalar_rollup: not an
+    # outlier, not a variant, and not a background unless every non-outlier
+    # experiment of the group is a background.
+    # series_key: the replicate letter, else the chain root's '-t'-stripped
+    # ID for a chain member, else the row's own stripped ID (the parent, its
+    # letterless re-runs and a letterless -t set share the stem's series).
     # ------------------------------------------------------------------
-    ("v_serum_run_samples", f"""
-        CREATE VIEW v_serum_run_samples AS
-        WITH RECURSIVE anc AS (
-            SELECT e.id AS experiment_fk, e.id AS ancestor_fk, 0 AS depth
+    ("v_serum_group_samples", f"""
+        CREATE VIEW v_serum_group_samples AS
+        WITH RECURSIVE x AS (
+            SELECT
+                e.*,
+                regexp_replace(e.experiment_id, '{TIMEPOINT_TOKEN_SQL_PATTERN}', '')
+                                                       AS stem,
+                substring(regexp_replace(e.experiment_id, '{TIMEPOINT_TOKEN_SQL_PATTERN}', '')
+                          from '_([^_]*)$')            AS last_seg
             FROM experiments e
-            WHERE e.replicate_label IS NOT NULL
+        ), v AS (
+            SELECT
+                x.*,
+                COALESCE(
+                    x.last_seg IS NOT NULL
+                    AND x.last_seg !~ '^[0-9]+[a-z]$'
+                    AND x.last_seg !~ '^[0-9]+$'
+                    AND position('-' in x.last_seg) = 0
+                    AND position('_' in regexp_replace(x.stem, '_[^_]*$', '')) > 0,
+                    false)                             AS is_variant
+            FROM x
+        ), lastv AS (
+            SELECT DISTINCT ON (er.experiment_fk)
+                er.experiment_fk,
+                er.time_post_reaction_days             AS max_days,
+                sr.h2_grams_per_ton_yield              AS gpt,
+                sr.h2_micromoles                       AS umol,
+                sr.ferrous_iron_yield_h2_pct           AS fe
+            FROM experimental_results er
+            LEFT JOIN scalar_results sr ON sr.result_id = er.id
+            WHERE er.is_primary_timepoint_result = TRUE
+            ORDER BY er.experiment_fk, er.time_post_reaction_days DESC NULLS LAST, er.id DESC
+        ), anc AS (
+            SELECT v.id AS experiment_fk, v.id AS ancestor_fk, 0 AS depth,
+                   0::double precision AS off_days, 0::double precision AS off_gpt,
+                   0::double precision AS off_umol, 0::double precision AS off_fe
+            FROM v
+            WHERE NOT v.is_variant
             UNION ALL
-            SELECT anc.experiment_fk, p.id, anc.depth + 1
+            SELECT anc.experiment_fk, p.id, anc.depth + 1,
+                   anc.off_days + COALESCE(l.max_days, 0),
+                   anc.off_gpt + COALESCE(l.gpt, 0),
+                   anc.off_umol + COALESCE(l.umol, 0),
+                   anc.off_fe + COALESCE(l.fe, 0)
             FROM anc
-            JOIN experiments c ON c.id = anc.ancestor_fk
-            JOIN experiments p ON p.id = c.parent_experiment_fk
-                              AND p.base_experiment_id = c.base_experiment_id
-                              AND p.replicate_label = c.replicate_label
+            JOIN v c ON c.id = anc.ancestor_fk
+            JOIN v p ON p.id = c.parent_experiment_fk
+                    AND p.base_experiment_id = c.base_experiment_id
+                    AND p.replicate_label IS NOT DISTINCT FROM c.replicate_label
+                    AND NOT p.is_variant
+            LEFT JOIN lastv l ON l.experiment_fk = p.id
             WHERE anc.depth < 50
         ), roots AS (
             SELECT DISTINCT ON (experiment_fk)
                 experiment_fk,
-                ancestor_fk                            AS chain_root_fk
+                ancestor_fk                            AS chain_root_fk,
+                off_days, off_gpt, off_umol, off_fe
             FROM anc
             ORDER BY experiment_fk, depth DESC
         ), chains AS (
@@ -1222,64 +1272,100 @@ _VIEWS = [
             FROM roots
             GROUP BY chain_root_fk
             HAVING count(*) >= 2
+        ), g AS (
+            SELECT COALESCE(base_experiment_id, experiment_id) AS group_key,
+                   bool_and(COALESCE(is_background, false))   AS all_background
+            FROM experiments
+            WHERE NOT COALESCE(is_outlier, false)
+            GROUP BY 1
         ), s AS (
             SELECT
                 er.id                                  AS result_id,
-                e.experiment_id,
+                v.experiment_id,
                 er.experiment_fk,
-                e.base_experiment_id,
-                e.replicate_label,
-                r.chain_root_fk,
-                root.experiment_id                     AS chain_root_id,
-                COALESCE(substring(
-                    regexp_replace(e.experiment_id, '{TIMEPOINT_TOKEN_SQL_PATTERN}', '')
-                    from '[0-9][a-z]-([0-9]+)$')::int, 1)
-                                                       AS run_number,
+                COALESCE(v.base_experiment_id, v.experiment_id)
+                                                       AS group_id,
+                v.replicate_label,
+                COALESCE(v.replicate_label,
+                         CASE WHEN ch.chain_root_fk IS NOT NULL THEN rootv.stem END,
+                         v.stem)                       AS series_key,
+                CASE WHEN ch.chain_root_fk IS NULL THEN NULL
+                     WHEN v.id = r.chain_root_fk THEN 1
+                     ELSE substring(v.stem from '-([0-9]+)$')::int
+                END                                    AS run_number,
+                ch.chain_root_fk IS NOT NULL           AS is_chain,
+                v.is_variant,
+                COALESCE(v.is_outlier, false)          AS is_outlier,
+                COALESCE(v.is_background, false)       AS is_background,
+                NOT COALESCE(v.is_outlier, false)
+                    AND NOT v.is_variant
+                    AND (NOT COALESCE(v.is_background, false)
+                         OR COALESCE(g.all_background, false))
+                                                       AS in_mean,
                 er.time_post_reaction_days,
-                er.cumulative_time_post_reaction_days,
+                CASE WHEN ch.chain_root_fk IS NOT NULL
+                     THEN r.off_days + er.time_post_reaction_days
+                     ELSE er.time_post_reaction_days
+                END                                    AS cumulative_day,
+                r.off_gpt,
+                r.off_umol,
+                r.off_fe,
                 sr.measurement_date                    AS sample_date,
+                sr.gc_run_date,
+                er.sample_tube_number,
                 sr.h2_concentration,
                 sr.h2_micromoles,
                 sr.h2_grams_per_ton_yield,
-                sr.final_ph
-            FROM roots r
-            JOIN chains ch                   ON ch.chain_root_fk = r.chain_root_fk
-            JOIN experiments e               ON e.id = r.experiment_fk
-            JOIN experiments root            ON root.id = r.chain_root_fk
-            JOIN experimental_results er     ON er.experiment_fk = e.id
-            LEFT JOIN scalar_results sr      ON sr.result_id = er.id
+                sr.ferrous_iron_yield_h2_pct,
+                sr.final_ph,
+                sr."final_conductivity_mS_cm",
+                sr."sampling_volume_mL"
+            FROM experimental_results er
+            JOIN v                      ON v.id = er.experiment_fk
+            LEFT JOIN roots r           ON r.experiment_fk = v.id
+            LEFT JOIN chains ch         ON ch.chain_root_fk = r.chain_root_fk
+            LEFT JOIN v rootv           ON rootv.id = r.chain_root_fk
+            LEFT JOIN g                 ON g.group_key = COALESCE(v.base_experiment_id, v.experiment_id)
+            LEFT JOIN scalar_results sr ON sr.result_id = er.id
             WHERE er.is_primary_timepoint_result = TRUE
-        ), w AS (
-            SELECT
-                s.*,
-                SUM(COALESCE(s.h2_micromoles, 0)) OVER win
-                                                       AS cumulative_h2_micromoles,
-                SUM(COALESCE(s.h2_grams_per_ton_yield, 0)) OVER win
-                                                       AS cumulative_h2_grams_per_ton
-            FROM s
-            WINDOW win AS (PARTITION BY chain_root_fk
-                           ORDER BY cumulative_time_post_reaction_days, result_id
-                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
         )
         SELECT
             result_id,
             experiment_id,
             experiment_fk,
-            base_experiment_id,
+            group_id,
             replicate_label,
-            chain_root_fk,
-            chain_root_id,
+            series_key,
             run_number,
+            is_chain,
+            is_variant,
+            is_outlier,
+            is_background,
+            in_mean,
             time_post_reaction_days,
-            cumulative_time_post_reaction_days,
+            cumulative_day,
+            round(cumulative_day::numeric, 4)::double precision
+                                                       AS cumulative_day_bucket,
             sample_date,
+            gc_run_date,
+            sample_tube_number,
             h2_concentration,
             h2_micromoles,
             h2_grams_per_ton_yield,
+            ferrous_iron_yield_h2_pct,
             final_ph,
-            cumulative_h2_micromoles,
-            cumulative_h2_grams_per_ton
-        FROM w
+            "final_conductivity_mS_cm",
+            "sampling_volume_mL",
+            CASE WHEN is_variant THEN NULL
+                 WHEN is_chain THEN h2_grams_per_ton_yield + off_gpt
+                 ELSE h2_grams_per_ton_yield END       AS h2_to_date_grams_per_ton,
+            CASE WHEN is_variant THEN NULL
+                 WHEN is_chain THEN h2_micromoles + off_umol
+                 ELSE h2_micromoles END                AS h2_to_date_micromoles,
+            CASE WHEN is_variant THEN NULL
+                 WHEN is_chain THEN ferrous_iron_yield_h2_pct + off_fe
+                 ELSE ferrous_iron_yield_h2_pct END    AS fe_yield_h2_to_date_pct
+        FROM s
     """),
 ]
 
@@ -1289,6 +1375,8 @@ try:
         for view_name, _ in _VIEWS:
             conn.execute(text(f"DROP VIEW IF EXISTS {view_name} CASCADE;"))
         conn.execute(text("DROP VIEW IF EXISTS v_primary_experiment_results CASCADE;"))
+        # Replaced by v_serum_group_samples (2026-12-02).
+        conn.execute(text("DROP VIEW IF EXISTS v_serum_run_samples CASCADE;"))
 
         # Recreate all views
         for view_name, view_sql in _VIEWS:

@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type { ExperimentIcp } from './icp'
+import type { RunSampleNote } from './runs'
 import { blobErrorMessage, filenameFromDisposition, saveBlob } from '@/utils/download'
 
 export type ExperimentStatus = 'ONGOING' | 'COMPLETED' | 'CANCELLED' | 'QUEUED'
@@ -371,24 +372,45 @@ export interface ReplicateGroupDetail {
   h2_background: H2BackgroundLink | null
 }
 
-/** One sample of a sequential serum run (decrimp + recrimp re-runs of a vial).
- *  Cumulative fields run along the letter's chain: 004b-t7 -> 004b-2-t2 -> 004b-3-t5. */
-export interface SerumRunSample {
+/** One primary result of any vial in a group (GET /groups/{base_id}/samples, view
+ *  v_serum_group_samples). "To date" is the running sum along a re-run chain
+ *  (004b-t7 -> 004b-2-t2 -> 004b-3-t5), a destructive vial's own value, and NULL
+ *  for a treatment variant. The cumulative day never includes the group parent's time. */
+export interface SerumGroupSample {
   result_id: number
   experiment_id: string
-  base_experiment_id: string
-  replicate_label: string
-  chain_root_id: string
-  run_number: number
+  group_id: string
+  replicate_label: string | null
+  /** The replicate letter, or the stem for the parent and letterless vials. */
+  series_key: string
+  /** 1 for a chain root, N for `-N`; null when the vial is not in a chain. */
+  run_number: number | null
+  is_chain: boolean
+  is_variant: boolean
+  is_outlier: boolean
+  is_background: boolean
+  /** Counts toward the group mean (issue #152 background rule; no outliers or variants). */
+  in_mean: boolean
   time_post_reaction_days: number | null
-  cumulative_time_post_reaction_days: number | null
+  cumulative_day: number | null
+  /** `cumulative_day` rounded as the rollup buckets are (normalize_timepoint). */
+  cumulative_day_bucket: number | null
   sample_date: string | null
+  gc_run_date: string | null
+  sample_tube_number: number | null
   h2_concentration: number | null
   h2_micromoles: number | null
   h2_grams_per_ton_yield: number | null
+  ferrous_iron_yield_h2_pct: number | null
   final_ph: number | null
-  cumulative_h2_micromoles: number | null
-  cumulative_h2_grams_per_ton: number | null
+  final_conductivity_mS_cm: number | null
+  sampling_volume_mL: number | null
+  h2_to_date_grams_per_ton: number | null
+  h2_to_date_micromoles: number | null
+  fe_yield_h2_to_date_pct: number | null
+  notes: RunSampleNote[]
+  /** Element -> ppm for this result; null when it has no ICP row. */
+  icp: Record<string, number> | null
 }
 
 export interface H2BackgroundLink {
@@ -571,10 +593,10 @@ export const experimentsApi = {
       .get<RollupTimepoint[]>(`/experiments/groups/${encodeURIComponent(baseId)}/rollup`)
       .then((r) => r.data),
 
-  /** Sequential serum runs of the group; `[]` when no vial was re-run. */
-  getGroupRuns: (baseId: string) =>
+  /** Every primary result of the group's vials, with H₂ to date; 404 for an unknown group. */
+  getGroupSamples: (baseId: string) =>
     apiClient
-      .get<SerumRunSample[]>(`/experiments/groups/${encodeURIComponent(baseId)}/runs`)
+      .get<SerumGroupSample[]>(`/experiments/groups/${encodeURIComponent(baseId)}/samples`)
       .then((r) => r.data),
 
   /** Issue #144: link a background experiment (whole group or one vial) to a group. */

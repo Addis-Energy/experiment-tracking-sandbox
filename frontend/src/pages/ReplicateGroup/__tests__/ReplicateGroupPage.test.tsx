@@ -8,7 +8,7 @@ vi.mock('@/api/experiments', () => ({
   experimentsApi: {
     getGroup: vi.fn(),
     getGroupRollup: vi.fn(),
-    getGroupRuns: vi.fn(),
+    getGroupSamples: vi.fn(),
     getResults: vi.fn(),
     getGroupH2BackgroundRollup: vi.fn(),
   },
@@ -76,7 +76,7 @@ beforeEach(() => {
   queryClient.clear()
   vi.clearAllMocks()
   vi.mocked(experimentsApi.getGroupRollup).mockResolvedValue([])
-  vi.mocked(experimentsApi.getGroupRuns).mockResolvedValue([])
+  vi.mocked(experimentsApi.getGroupSamples).mockResolvedValue([])
   vi.mocked(experimentsApi.getGroupH2BackgroundRollup).mockResolvedValue([])
   vi.mocked(experimentsApi.getResults).mockResolvedValue([])
 })
@@ -174,22 +174,44 @@ describe('ReplicateGroupPage', () => {
     expect(screen.getByRole('link', { name: 'Back to Experiments' })).toHaveAttribute('href', '/experiments')
   })
 
-  it('puts the Rollup first, then Members, then Conditions (issue #160)', async () => {
+  it('orders Conditions, Samples, H₂ to date, Replicate statistics, then Vials', async () => {
     vi.mocked(experimentsApi.getGroup).mockResolvedValue(ORPHAN_GROUP)
     renderAtBase('SERUM_001')
-    const rollup = await screen.findByText('Rollup')
+    const conditions = await screen.findByText('Conditions')
+    const samples = await screen.findByText('Samples')
+    const toDate = screen.getByText('H₂ to date')
+    const stats = screen.getByRole('button', { name: /replicate statistics/i })
+    const vials = screen.getByRole('button', { name: /vials/i })
     const members = screen.getByRole('columnheader', { name: 'Replicate' })
-    const conditions = screen.getByText('Conditions')
     const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(follows(rollup, members)).toBe(true)
-    expect(follows(members, conditions)).toBe(true)
+    expect(follows(conditions, samples)).toBe(true)
+    expect(follows(samples, toDate)).toBe(true)
+    expect(follows(toDate, stats)).toBe(true)
+    expect(follows(stats, vials)).toBe(true)
+    expect(follows(vials, members)).toBe(true)
   })
 
-  it('issues the group query against the base ID, not a per-experiment endpoint', async () => {
+  it('the Vials section collapses; the old Rollup and Sequential runs cards are gone', async () => {
+    const user = userEvent.setup()
+    vi.mocked(experimentsApi.getGroup).mockResolvedValue(ORPHAN_GROUP)
+    renderAtBase('SERUM_001')
+    const vials = await screen.findByRole('button', { name: /vials/i })
+    expect(vials).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('columnheader', { name: 'Replicate' })).toBeInTheDocument()
+    await user.click(vials)
+    expect(vials).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('columnheader', { name: 'Replicate' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Rollup')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sequential runs')).not.toBeInTheDocument()
+  })
+
+  it('issues the group queries against the base ID, not a per-experiment endpoint', async () => {
     vi.mocked(experimentsApi.getGroup).mockResolvedValue(ORPHAN_GROUP)
     renderAtBase('SERUM_001')
     await waitFor(() => expect(experimentsApi.getGroup).toHaveBeenCalledWith('SERUM_001'))
-    await waitFor(() => expect(experimentsApi.getGroupRollup).toHaveBeenCalledWith('SERUM_001'))
+    await waitFor(() => expect(experimentsApi.getGroupSamples).toHaveBeenCalledWith('SERUM_001'))
+    // One request for the samples, no per-vial fan-out.
+    expect(experimentsApi.getResults).not.toHaveBeenCalled()
   })
 
   it('does not render shared-condition labels whose value is null', async () => {

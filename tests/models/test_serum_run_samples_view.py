@@ -41,10 +41,14 @@ def test_single_head():
     assert len(_script_dir().get_heads()) == 1
 
 
-def test_view_matches_startup():
-    from database.event_listeners import _VIEWS
-
-    assert _norm(_mod()._V_SERUM_RUN_SAMPLES) == _norm(dict(_VIEWS)["v_serum_run_samples"])
+def test_view_matches_successor_old():
+    """Superseded by 969571cd8713 (v_serum_group_samples): this migration's SQL
+    is now pinned to the copy its successor restores on downgrade."""
+    path = REPO_ROOT / "alembic" / "versions" / "969571cd8713_serum_group_samples_view.py"
+    spec = importlib.util.spec_from_file_location("_serum_group_samples_successor", path)
+    successor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(successor)
+    assert _norm(_mod()._V_SERUM_RUN_SAMPLES) == _norm(successor._V_SERUM_RUN_SAMPLES_OLD)
 
 
 def test_upgrade_drops_before_create_and_downgrade_drops_view_only(monkeypatch):

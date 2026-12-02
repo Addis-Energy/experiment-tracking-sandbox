@@ -59,7 +59,7 @@ export function ExperimentDetailPage() {
   // Issue #101: `replicateGroup` is letter-only, so a letterless '-t<days>' vial
   // looked like a standalone experiment and got no Group link — leaving the
   // stem's other vials reachable only by typing their raw IDs. The group
-  // endpoint counts vials too. Shares its key with ResultsTab/GroupedResultsView.
+  // endpoint counts vials too. Shares its key with ResultsTab/ReplicateStatsTable.
   const groupBaseId = replicateGroup?.base_experiment_id ?? experiment?.base_experiment_id ?? id
   const { data: groupDetail } = useQuery({
     queryKey: ['replicate-group-detail', groupBaseId],

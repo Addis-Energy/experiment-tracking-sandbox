@@ -65,23 +65,36 @@ own page at `/experiments/groups/{base}` (e.g. `/experiments/groups/SERUM_001`).
 it from the **Group {base}** link in the experiment detail header strip of any member,
 or from the breadcrumb above the ID (**Experiments › Group SERUM_001 › SERUM_001a**).
 
-It shows, from the top (issue #160):
+It shows, from the top (reworked 2026-12-02). The **Grouped (n=N)** mode on any
+member's Results tab shows the same Samples, H₂ to date and Replicate statistics
+sections.
 
-- The cross-replicate **rollup chart** (mean ± std per timepoint) and its table — the
-  same data as the Grouped (n=N) mode on an individual member's Results tab. The
-  **Metric** select opens on **H₂ (g/t)**; a group with no g/t values (no rock mass,
-  such as a background set) opens on **H₂ (ppm)** instead. The legend sits above the
-  chart.
-- A **members table** — one row per replicate (the parent, if one exists, plus every
-  lettered member), with status, outlier flag, and result count per row. Any condition
-  that differs from the rest of the group (e.g. actual rock mass) is called out per row.
-  A set sampled per timepoint with **no letters at all** (`SERUM_pH_002-t1`, `-t3`,
-  `-t7`, `-t20`) lists one row per vial here — see "Timepoint vials with no letters"
-  below.
-- **Shared conditions** — the fields identical across every member, shown once instead
-  of repeated per row.
-- An **additive summary** — a single summary line if every member's additives agree, or
-  a "varies" note if they don't.
+- **Conditions.** The fields identical across every member are shown once, with an
+  additive summary line (or a "varies" note).
+- **Samples.** One row per result of every vial in the group, labelled by experiment
+  ID, in the same table the HPHT run page uses (Date, Cum. day, Run days, Run, Flags,
+  H₂ ppm / µmol / g/t, **H₂ to date g/t**, Fe²⁺ H₂ %, pH, notes, with the ICP / MOD /
+  details expanders). Rows are grouped by letter, letterless vials first, newest first.
+  Outlier, Background and Variant vials are tagged in **Flags**.
+- **H₂ to date.** One line per letter against **cumulative day**; hover a point to see
+  the experiment ID behind it. A dashed **mean ± sd** line shows the letters' mean
+  wherever they share a day. Toggle g/t ↔ µmol. A second small chart shows Fe²⁺ → H₂
+  yield to date when the group has it.
+  - A destructively sampled vial (`SERUM_001a-t7`) plots its own value, because it held
+    everything produced since day 0.
+  - A re-run (`004b-2-t2`, recrimped with a fresh septum) plots the running sum of its
+    letter's runs, at the sum of the run durations. For example, b reads 9.9 → 17.4 →
+    19.1 g/t at days 7, 9, 14.
+  - Outliers, treatment variants and (in a group that also has samples) background vials
+    are left out of the mean.
+- **Replicate statistics** (collapsed). The per-day mean ± sd table from
+  `v_results_scalar_rollup`, including the net (background-adjusted) H₂ columns when an
+  H₂ background is set.
+- **Vials.** One row per replicate (the parent, if one exists, plus every lettered
+  member), with status, outlier flag, and result count per row. Any condition that
+  differs from the rest of the group (e.g. actual rock mass) is called out per row. A set
+  sampled per timepoint with **no letters at all** (`SERUM_pH_002-t1`, `-t3`, `-t7`,
+  `-t20`) lists one row per vial here; see "Timepoint vials with no letters" below.
 
 The page does not edit replicates: "Replicates are edited individually; only the H₂
 background is set here." Edit a replicate's conditions, additives, or results from its
@@ -257,7 +270,7 @@ If one vial in a replicate set goes bad (leak, cracked septum, contamination), y
 
 1. Open the replicate's experiment page (e.g. `SERUM_001c`).
 2. Click **Mark as outlier** in the quick-actions row. An **Outlier — excluded from group stats** badge appears next to the status.
-3. The grouped results view and the Power BI rollup (`v_results_scalar_rollup`) immediately recompute mean/median/std **and `n`** without that replicate. The flagged replicate is annotated "(outlier)" in the grouped view.
+3. The grouped results view and the Power BI rollup (`v_results_scalar_rollup`) immediately recompute mean/median/std **and `n`** without that replicate. The flagged replicate is tagged **Outlier** in the Samples table and left out of the H₂ to date mean.
 4. All of the replicate's own data stays intact and visible on its page and in every per-row reporting view.
 5. To undo, click **Include in rollup** on the same page. Every flag change is recorded in the experiment's Entry Logs.
 
