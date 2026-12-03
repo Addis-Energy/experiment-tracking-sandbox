@@ -271,7 +271,8 @@ export function BulkUploadsPage() {
             '01_R&D\\02_Results\\Master_Reactor_Sampling_Tracker_v2.xlsx — ' +
             "reads the 'Dashboard' sheet. Required columns: Experiment ID, Duration (Days). " +
             'Replicates: either write the full lettered ID (SERUM_001a) in Experiment ID, or put the base ID there and the letter (a, b, c) in the optional Replicate column — 0 or blank means the group parent. ' +
-            'If the Experiment ID carries -t<days>, a blank Duration (Days) is filled from the ID; a different Duration errors the row.'
+            'If the Experiment ID carries -t<days>, a blank Duration (Days) is filled from the ID; a different Duration errors the row. ' +
+            'Existing results only have blank fields filled: a value already in the app (e.g. a correction made in the results table) is kept and listed in the warnings. Set OVERWRITE to TRUE on a row to replace app values with the sheet.'
           }
           accept=".xlsx,.xls"
           uploadFn={(file) => bulkUploadsApi.uploadMasterResults(file)}

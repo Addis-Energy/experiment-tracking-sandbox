@@ -979,3 +979,9 @@ Alembic `b8c4e2d7f9a1`; the 2026-09-08 entry above (dual-write).
 - **Budget:** filters on both groups.
 
 **Why:** the B1 App Service quota blocked the app in the database's group. Both regions are in Virginia, so the cost is about 1 ms of extra latency and a negligible inter-region transfer charge, which Mat accepted rather than moving the database.
+
+## 2026-12-03 — Master Results upload fills blanks only; app values win without OVERWRITE
+
+**Decision (Mat, 2026-12-02):** on an existing result, a Master Results row without OVERWRITE=TRUE only fills fields that are NULL. A different value already stored is kept and listed in one file-level warning (row, field, sheet value, app value). OVERWRITE=TRUE remains the explicit way to make the sheet win. Applies to every scalar column and Tube Number. Rejected: tracking per-field app-edit provenance (needs a column on a locked model, and edits arrive through several routes that don't all audit which result they changed), and having OVERWRITE also defer to app values (it would then do almost nothing).
+
+**Why:** the app's results table is now where researchers correct values, and the tracker is re-uploaded routinely; before this, each re-upload silently undid those corrections. Contract details: `docs/LOCKED_COMPONENTS.md` footnote ⁸.

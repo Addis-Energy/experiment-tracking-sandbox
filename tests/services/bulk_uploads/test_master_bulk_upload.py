@@ -3327,18 +3327,34 @@ def test_blank_tube_cell_without_overwrite_keeps_the_stored_tube(db_session: Ses
     assert _result_for(db_session, "SERUM_TB07a-t7").sample_tube_number == 7
 
 
-def test_new_tube_replaces_the_stored_one_without_overwrite(db_session: Session):
-    """A value is a value: like every other cell, a non-blank tube is written."""
+def test_different_tube_keeps_the_stored_one_without_overwrite(db_session: Session):
+    """Like every other cell, a non-blank tube only fills a blank (fill-blanks rule)."""
     _seed_experiment(db_session, "SERUM_TB08a-t7", 91357)
     MasterBulkUploadService.from_bytes_ex(
         db_session, _master_excel_tube([(_v3_row("SERUM_TB08a-t7", 7.0), 7)]),
     )
 
-    MasterBulkUploadService.from_bytes_ex(
+    result = MasterBulkUploadService.from_bytes_ex(
         db_session, _master_excel_tube([(_v3_row("SERUM_TB08a-t7", 7.0), 12)]),
     )
 
-    assert _result_for(db_session, "SERUM_TB08a-t7").sample_tube_number == 12
+    assert _result_for(db_session, "SERUM_TB08a-t7").sample_tube_number == 7
+    (warning,) = _kept_app_warnings(result)
+    assert "Tube Number sheet 12, app 7" in warning
+
+
+def test_different_tube_replaces_the_stored_one_with_overwrite(db_session: Session):
+    _seed_experiment(db_session, "SERUM_TB11a-t7", 91360)
+    MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_tube([(_v3_row("SERUM_TB11a-t7", 7.0), 7)]),
+    )
+
+    MasterBulkUploadService.from_bytes_ex(
+        db_session,
+        _master_excel_tube([(_v3_row("SERUM_TB11a-t7", 7.0, overwrite="TRUE"), 12)]),
+    )
+
+    assert _result_for(db_session, "SERUM_TB11a-t7").sample_tube_number == 12
 
 
 def test_mixed_overwrite_does_not_clear_the_tube(db_session: Session):
@@ -3595,3 +3611,136 @@ def test_reactor_mismatches_beyond_ten_still_name_the_first_ten(db_session: Sess
     assert "11 (RXM_013): sheet R03, app P03" in warning
     assert "12 (RXM_013)" not in warning
     assert "and 2 more" in warning
+
+
+# ---------------------------------------------------------------------------
+# Fill-blanks rule: an upload never replaces a value already in the app
+# unless the vial-day is OVERWRITE=TRUE (2026-12-02, Mat's sign-off)
+# ---------------------------------------------------------------------------
+
+def _kept_app_warnings(result) -> list[str]:
+    return [w for w in result.warnings if "kept the value already in the app" in w]
+
+
+def _edit_in_app(db: Session, experiment_id: str, **fields) -> None:
+    """Stand-in for a researcher correcting scalar fields in the results table."""
+    scalar = _result_for(db, experiment_id).scalar_data
+    for name, value in fields.items():
+        setattr(scalar, name, value)
+    db.flush()
+
+
+def test_app_edit_survives_a_reupload_without_overwrite(db_session: Session):
+    _seed_experiment(db_session, "HPHT_KEEP001", 98001)
+    sheet = _master_excel_v3([_v3_row("HPHT_KEEP001", 7.0, ph=7.0, nh4=5.0)])
+    MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+    _edit_in_app(db_session, "HPHT_KEEP001", final_ph=6.5)
+
+    result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    assert result.errors == [], result.errors
+    db_session.expire_all()
+    scalar = _result_for(db_session, "HPHT_KEEP001").scalar_data
+    assert scalar.final_ph == pytest.approx(6.5)
+    assert scalar.gross_ammonium_concentration_mM == pytest.approx(5.0)
+    (warning,) = _kept_app_warnings(result)
+    assert "1 vial-day(s)" in warning
+    assert "2 (HPHT_KEEP001): Sample pH sheet 7, app 6.5" in warning
+    assert "OVERWRITE" in warning
+
+
+def test_reupload_still_fills_a_field_the_app_left_blank(db_session: Session):
+    _seed_experiment(db_session, "HPHT_KEEP002", 98002)
+    MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_v3([_v3_row("HPHT_KEEP002", 7.0, ph=7.0)]))
+
+    result = MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_v3([_v3_row("HPHT_KEEP002", 7.0, ph=7.0, nh4=4.2)]))
+
+    assert result.errors == [], result.errors
+    db_session.expire_all()
+    scalar = _result_for(db_session, "HPHT_KEEP002").scalar_data
+    assert scalar.gross_ammonium_concentration_mM == pytest.approx(4.2)
+    assert _kept_app_warnings(result) == []
+
+
+def test_identical_reupload_reports_no_conflict(db_session: Session):
+    """Dates come back tz-aware from Postgres; an unchanged sheet must not conflict."""
+    _seed_experiment(db_session, "HPHT_KEEP003", 98003)
+    sheet = _master_excel_v3([_v3_row(
+        "HPHT_KEEP003", 7.0, ph=7.1, nh4=3.3, cond=12.5, solvol=4.0,
+        fl_h2=115.04, fl_vol=3935.0, fl_psi=90.0,
+        collection_date="2026-03-04", nmr_date="2026-03-05", icp_date="2026-03-06",
+        gc_date="2026-03-07", xrd_date="2026-03-08",
+    )])
+    MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+    db_session.expire_all()
+
+    result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    assert result.errors == [], result.errors
+    assert result.updated == 1
+    assert _kept_app_warnings(result) == []
+
+
+def test_app_edited_date_survives_a_reupload(db_session: Session):
+    _seed_experiment(db_session, "HPHT_KEEP004", 98004)
+    sheet = _master_excel_v3([_v3_row("HPHT_KEEP004", 7.0, gc_date="2026-03-07")])
+    MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+    # Naive, like the sheet's own dates, so it reads back on the same day in
+    # whatever timezone the test session uses.
+    _edit_in_app(db_session, "HPHT_KEEP004", gc_run_date=_dt.datetime(2026, 3, 9))
+
+    result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    db_session.expire_all()
+    stored = _result_for(db_session, "HPHT_KEEP004").scalar_data.gc_run_date
+    assert stored.date() == _dt.date(2026, 3, 9)
+    (warning,) = _kept_app_warnings(result)
+    assert "GC Run Date sheet 2026-03-07, app 2026-03-09" in warning
+
+
+def test_overwrite_still_replaces_an_app_edit(db_session: Session):
+    _seed_experiment(db_session, "HPHT_KEEP005", 98005)
+    MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_v3([_v3_row("HPHT_KEEP005", 7.0, ph=7.0)]))
+    _edit_in_app(db_session, "HPHT_KEEP005", final_ph=6.5)
+
+    result = MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_v3([_v3_row("HPHT_KEEP005", 7.0, ph=7.0, overwrite="TRUE")]))
+
+    db_session.expire_all()
+    assert _result_for(db_session, "HPHT_KEEP005").scalar_data.final_ph == pytest.approx(7.0)
+    assert _kept_app_warnings(result) == []
+
+
+def test_kept_app_values_list_names_at_most_ten_vial_days(db_session: Session):
+    _seed_experiment(db_session, "HPHT_KEEP006", 98006)
+    sheet = _master_excel_v3(
+        [_v3_row("HPHT_KEEP006", float(day), ph=7.0) for day in range(1, 13)])
+    MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+    for res in (db_session.query(ExperimentalResults)
+                .join(Experiment, Experiment.id == ExperimentalResults.experiment_fk)
+                .filter(Experiment.experiment_id == "HPHT_KEEP006")):
+        res.scalar_data.final_ph = 6.0
+    db_session.flush()
+
+    result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    (warning,) = _kept_app_warnings(result)
+    assert "12 vial-day(s)" in warning
+    assert "and 2 more" in warning
+
+
+def test_scalar_service_without_the_flag_still_replaces(db_session: Session):
+    """scalar_results.py does not opt in, so its behaviour is unchanged."""
+    from backend.services.scalar_results_service import ScalarResultsService
+
+    _seed_experiment(db_session, "HPHT_KEEP007", 98007)
+    ScalarResultsService.create_scalar_result_ex(
+        db_session, "HPHT_KEEP007", {"time_post_reaction": 7.0, "final_ph": 7.0})
+    upsert = ScalarResultsService.create_scalar_result_ex(
+        db_session, "HPHT_KEEP007", {"time_post_reaction": 7.0, "final_ph": 8.0})
+
+    assert upsert.experimental_result.scalar_data.final_ph == pytest.approx(8.0)
+    assert upsert.conflicts == []

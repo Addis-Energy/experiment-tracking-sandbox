@@ -63,7 +63,7 @@ These parsers handle real instrument output formats with edge cases accumulated 
 | ~~`long_format.py`~~ | **Retired 2026-11-13 (issue #189), file deleted.** Long-format LIMS-compatible data |⁷
 | ~~`metric_groups.py`~~ | **Retired 2026-11-13 (issue #189), file deleted.** Grouped metric upload templates |⁷
 | `timepoint_modifications.py` | Timepoint-level modification notes |⁶
-| `master_bulk_upload.py` | Master Results Dashboard sheet parser |² ⁵ ⁶
+| `master_bulk_upload.py` | Master Results Dashboard sheet parser |² ⁵ ⁶ ⁸
 
 ⁷ **Retired parsers (issue #189, 2026-11-13, with Mat Hearl's per-item sign-off;
 sweep findings L-S1 and L-S2).** These four modules had no FastAPI route. Their only
@@ -243,6 +243,22 @@ researcher or another parser are never deleted. `scalar_results.py` and
 `quick_upload.py` declare no `_sheet_fields`, so they are unchanged. The one-off
 cleanup of existing `'0'` notes is `database/data_migrations/delete_zero_notes_022.py`
 (dry run by default). Issue: `docs/issues/issue-zero-note-cells.md`.
+
+⁸ **Fill-blanks rule (2026-12-02, Mat Hearl's sign-off: "Fill blanks only", OVERWRITE
+stays the escape hatch).** Before this, a non-OVERWRITE vial-day replaced every stored
+field its sheet cells filled, so a re-upload undid corrections made in the app's results
+table. The parser now sets `_fill_blanks_only` in `result_data`; on the non-overwrite
+branch `create_scalar_result_ex` writes a field only when it is NULL or already equal
+(`same_stored_value`: dates by calendar day, because sheet dates arrive naive and
+Postgres returns them tz-aware; floats by `math.isclose`), and returns every other one
+in `ScalarUpsertResult.conflicts`. `Tube Number` follows the same rule in the parser.
+Kept values are reported in ONE file-level warning, filled only after the vial-day's
+SAVEPOINT commits, so a rolled-back vial-day is never named. Load-bearing: (a) the
+OVERWRITE branch ignores the flag, since a unanimous OVERWRITE=TRUE is the researcher's
+explicit "the sheet is right"; (b) only this parser opts in, so `scalar_results.py` keeps
+replacing stored values; (c) a new sheet column whose field is compared must have an
+entry in `_CONFLICT_LABELS`, or its warning shows the raw field name. Tests: the
+fill-blanks section at the end of `tests/services/bulk_uploads/test_master_bulk_upload.py`.
 
 ## Alembic Migration History
 

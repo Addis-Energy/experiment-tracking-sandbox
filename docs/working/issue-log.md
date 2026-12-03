@@ -3432,3 +3432,14 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Not changed:** `STARTUP_GUIDE.md` still uses `C:\Apps\experiment-tracking` and 02:00 as the generic `setup.ps1` defaults.
 - **Tests added:** yes. `tests/services/test_verify_migration.py` passed 8.
 - **Decision logged:** no (recorded in the spec)
+
+## 2026-12-03 | inline — Master Results upload keeps values edited in the app
+- **Why:** a non-OVERWRITE Master Results row replaced every stored field its sheet cells filled, so re-uploading the tracker undid corrections made in the results table.
+- **Files changed:**
+  - `backend/services/scalar_results_service.py` — `_fill_blanks_only` control key, `same_stored_value` (dates by calendar day, floats by isclose), `ScalarUpsertResult.conflicts`
+  - `backend/services/bulk_uploads/master_bulk_upload.py` (locked; Mat's sign-off) — opts in, same rule for Tube Number, one file-level "kept the value already in the app" warning, `_CONFLICT_LABELS`
+  - `frontend/src/pages/BulkUploads.tsx` — Master Results help text
+  - `docs/LOCKED_COMPONENTS.md` (footnote ⁸), `docs/upload_templates/master_bulk_upload.md` (the old "row is skipped" line was wrong)
+- **Not changed:** OVERWRITE=TRUE still makes the sheet win; `scalar_results.py` does not opt in and still replaces stored values; notes were already protected by `release_upload_slot`.
+- **Tests added:** yes. Fill-blanks section in `tests/services/bulk_uploads/test_master_bulk_upload.py` (8 new, 1 flipped: different tube no longer replaces without OVERWRITE). Scoped six-dir run 2033 passed.
+- **Decision logged:** yes
