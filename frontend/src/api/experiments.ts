@@ -285,7 +285,8 @@ export interface ExperimentListParams {
 export interface CreateExperimentPayload {
   experiment_id: string
   status?: string
-  researcher?: string
+  /** Required by the API; initials are enough. */
+  researcher: string
   date?: string
   sample_id?: string
   experiment_type?: string

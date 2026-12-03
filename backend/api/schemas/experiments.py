@@ -13,13 +13,23 @@ class ExperimentCreate(BaseModel):
     experiment_id: str
     experiment_number: Optional[int] = None   # auto-assigned if omitted
     sample_id: Optional[str] = None
-    researcher: Optional[str] = None
+    # Required on create (2026-12-03); initials are enough. Edits (ExperimentUpdate)
+    # and server-side copies (replicates, auto-created treatments) are unaffected.
+    researcher: str
     date: Optional[datetime] = None
     status: ExperimentStatus = ExperimentStatus.ONGOING
     base_experiment_id: Optional[str] = None
     parent_experiment_fk: Optional[int] = None
     # Issue #152: a background / blank vial (no rock, or a deliberate control).
     is_background: bool = False
+
+    @field_validator("researcher")
+    @classmethod
+    def _researcher_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("researcher is required (initials are fine, e.g. MH)")
+        return v
 
 
 class ExperimentUpdate(BaseModel):
@@ -37,6 +47,16 @@ class ExperimentUpdate(BaseModel):
         if v is None:
             raise ValueError(f"{info.field_name} cannot be null; send true or false, or omit the field")
         return v
+
+    @field_validator("researcher")
+    @classmethod
+    def _researcher_not_blank(cls, v: Optional[str]) -> str:
+        # Researcher is required on create (2026-12-03), so an edit may change it
+        # but never clear it: explicit null or blank is a 422; omit the field instead.
+        stripped = v.strip() if v is not None else ""
+        if not stripped:
+            raise ValueError("researcher cannot be blank; send initials (e.g. MH) or omit the field")
+        return stripped
 
 
 class ExperimentStatusUpdate(BaseModel):

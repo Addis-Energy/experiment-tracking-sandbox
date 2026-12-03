@@ -3443,3 +3443,24 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Not changed:** OVERWRITE=TRUE still makes the sheet win; `scalar_results.py` does not opt in and still replaces stored values; notes were already protected by `release_upload_slot`.
 - **Tests added:** yes. Fill-blanks section in `tests/services/bulk_uploads/test_master_bulk_upload.py` (8 new, 1 flipped: different tube no longer replaces without OVERWRITE). Scoped six-dir run 2033 passed.
 - **Decision logged:** yes
+
+## 2026-12-03 | inline — Require researcher on new experiments (`feat/required-researcher`)
+- **Why:** Mat wanted researcher (initials) required when an experiment is created, from the dashboard wizard and from bulk upload. Mid-task Mat also asked for initials on the reactor cards and a way to add them to existing experiments.
+- **Mat's decisions:** don't change the locked `new_experiments.py` parser (template and docs only); the requirement covers new experiments only (a blank cell on an overwrite row leaves the stored value).
+- **What changed:**
+  - `ExperimentCreate.researcher` is required, trimmed, 422 on blank. `ExperimentUpdate` refuses null or blank.
+  - Wizard Step 1 has a **Researcher \*** field that gates Next, and Step 4 Review shows it.
+  - The reactor card shows the initials right-aligned on the Last sampled row ("—" when unset, nothing on an empty slot).
+  - `ExperimentRecordHeader` edits the researcher inline ("Add researcher" when none is set, never saves a blank) and invalidates `['dashboard']`.
+  - New Experiments template header `researcher*`, with instructions.
+- **Files changed:** `backend/api/schemas/experiments.py`, `backend/api/routers/bulk_uploads.py`, `frontend/src/api/experiments.ts`, `frontend/src/pages/NewExperiment/{Step1BasicInfo,Step4Review,index}.tsx`, `frontend/src/pages/ReactorGrid.tsx`, `frontend/src/components/experiments/ExperimentRecordHeader.tsx`, tests, `docs/api/API_REFERENCE.md`, `docs/upload_templates/new_experiments.md`, `docs/specs/new_experiments_upload.md`, `docs/user_guide/{BULK_UPLOADS,USER_MANUAL}.md`
+- **Known gaps (tracked in decisions.md 2026-12-03):**
+  - The bulk upload still accepts a blank researcher and still takes the middle part of a 3-part ID (`SERUM_Catalyst_038` → "Catalyst").
+  - Template headers are never gold-filled (`_write_sheet` key quirk, #190), so `*` is the only marker.
+  - Existing experiments with no researcher show "—" on reactor cards until edited.
+- **Tests added:** yes.
+  - API: create requires and trims researcher; PATCH sets it, refuses blank or null, and leaves it alone when omitted; schema units; template `researcher*` header and instructions.
+  - Vitest: wizard gate and payload, card initials, header add, blank and Escape.
+  - Results: scoped six-dir run 2045 passed; vitest 847 passed; lint and type-check exit 0; flake8 at the develop baseline.
+  - Not browser-verified.
+- **Decision logged:** yes

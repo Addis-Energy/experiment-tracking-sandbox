@@ -9,6 +9,7 @@ function makeStep1(overrides: Partial<Step1Data> = {}): Step1Data {
   return {
     experimentType: '',
     experimentId: 'SERUM_001',
+    researcher: 'MH',
     sampleId: '',
     date: '',
     status: '',

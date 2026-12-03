@@ -252,7 +252,7 @@ so you can fill the template with the correct experiment IDs before uploading.
 | experiment_id | ✓ | e.g. `HPHT_072` |
 | experiment_type | ✓ | HPHT / Serum / Autoclave / Core Flood / Other |
 | status | | Default ONGOING |
-| researcher | | |
+| researcher | ✓ | Initials are enough (e.g. `MH`). Required for new experiments; with `overwrite=TRUE` a blank cell leaves the stored researcher unchanged. The upload does not yet reject a blank cell, so fill it in — a blank cell falls back to the middle part of a 3-part ID (`SERUM_Catalyst_038` would be stored as "Catalyst") |
 | date | | YYYY-MM-DD |
 | sample_id | | Must exist in SampleInfo |
 | initial_note | | Becomes the experiment's **description** note (the Description column on the experiments list). Leave blank to add no note — a blank cell no longer inserts a `nan` placeholder, and with `overwrite=TRUE` a blank cell leaves the existing notes untouched; only a filled cell replaces them |

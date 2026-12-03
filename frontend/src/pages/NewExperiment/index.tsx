@@ -21,6 +21,7 @@ const STEPS = ['Basic Info', 'Conditions', 'Additives', 'Review']
 const defaultStep1 = (): Step1Data => ({
   experimentType: '' as ExperimentType | '',
   experimentId: '',
+  researcher: '',
   sampleId: '',
   date: new Date().toISOString().split('T')[0],
   status: 'ONGOING',
@@ -136,6 +137,7 @@ export function NewExperimentPage() {
       const exp = await experimentsApi.create({
         experiment_id: step1.experimentId,
         status: step1.status,
+        researcher: step1.researcher.trim(),
         sample_id: step1.sampleId || undefined,
         date: step1.date || undefined,
         is_background: step1.isBackground,

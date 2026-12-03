@@ -114,6 +114,36 @@ describe('ExperimentRecordHeader', () => {
     expect(screen.queryByRole('link', { name: /Reactor R09/ })).not.toBeInTheDocument()
   })
 
+  it('offers "Add researcher" when none is set and saves the trimmed initials', async () => {
+    vi.mocked(experimentsApi.patch).mockResolvedValue({ ...EXP, researcher: 'MH' })
+    renderHeader()
+    await user.click(screen.getByRole('button', { name: /add researcher/i }))
+    await user.type(screen.getByRole('textbox', { name: /researcher/i }), ' MH {Enter}')
+    await waitFor(() =>
+      expect(experimentsApi.patch).toHaveBeenCalledWith('HPHT_297-2', { researcher: 'MH' }),
+    )
+  })
+
+  it('shows the stored researcher and never saves a blank one', async () => {
+    renderHeader({ experiment: { ...EXP, researcher: 'JW' } })
+    await user.click(screen.getByRole('button', { name: /JW/ }))
+    const input = screen.getByRole('textbox', { name: /researcher/i })
+    await user.clear(input)
+    expect(screen.getByRole('button', { name: /save researcher/i })).toBeDisabled()
+    await user.type(input, '   {Enter}')
+    expect(experimentsApi.patch).not.toHaveBeenCalled()
+    // Still editing: a blank Enter does not close the editor or clear the value.
+    expect(screen.getByRole('textbox', { name: /researcher/i })).toBeInTheDocument()
+  })
+
+  it('Escape cancels the researcher edit without saving', async () => {
+    renderHeader({ experiment: { ...EXP, researcher: 'JW' } })
+    await user.click(screen.getByRole('button', { name: /JW/ }))
+    await user.type(screen.getByRole('textbox', { name: /researcher/i }), 'X{Escape}')
+    expect(experimentsApi.patch).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /JW/ })).toBeInTheDocument()
+  })
+
   it('calls onRenamed with the server response after a rename', async () => {
     const onRenamed = vi.fn()
     vi.mocked(experimentsApi.patch).mockResolvedValue({ ...EXP, experiment_id: 'HPHT_297-3' })

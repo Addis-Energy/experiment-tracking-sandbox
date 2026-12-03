@@ -9,6 +9,8 @@ import type { ExperimentType } from './fieldVisibility'
 export interface Step1Data {
   experimentType: ExperimentType | ''
   experimentId: string
+  /** Required; initials are enough. */
+  researcher: string
   sampleId: string
   date: string
   status: string
@@ -66,6 +68,7 @@ export function Step1BasicInfo({ data, onChange, onNext }: Props) {
   const canProceed =
     Boolean(data.experimentType) &&
     Boolean(data.experimentId.trim()) &&
+    Boolean(data.researcher.trim()) &&
     idValidation.status !== 'taken' &&
     idValidation.status !== 'checking'
 
@@ -99,6 +102,13 @@ export function Step1BasicInfo({ data, onChange, onNext }: Props) {
           Timepoint from ID: day {timepointDays}. Result times for this experiment will be locked to it.
         </p>
       )}
+      <Input
+        label="Researcher *"
+        value={data.researcher}
+        placeholder="e.g. MH"
+        hint="Initials are fine."
+        onChange={(e) => onChange({ researcher: e.target.value })}
+      />
       <SampleSelector value={data.sampleId} onChange={(id) => onChange({ sampleId: id })} />
       <label className="flex items-start gap-2 text-sm text-ink-secondary cursor-pointer select-none">
         <input

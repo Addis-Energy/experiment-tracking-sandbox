@@ -100,6 +100,8 @@ export function ExperimentRecordHeader({
   const [idDraft, setIdDraft] = useState('')
   const [editingDate, setEditingDate] = useState(false)
   const [dateDraft, setDateDraft] = useState('')
+  const [editingResearcher, setEditingResearcher] = useState(false)
+  const [researcherDraft, setResearcherDraft] = useState('')
   const [editingSampleId, setEditingSampleId] = useState(false)
   const [sampleDraft, setSampleDraft] = useState('')
   const [replicatesOpen, setReplicatesOpen] = useState(false)
@@ -141,6 +143,24 @@ export function ExperimentRecordHeader({
     onError: () => {
       toastError('Update failed', 'Could not save start date')
       setEditingDate(false)
+    },
+  })
+
+  // Researcher is required on create (2026-12-03); this lets older experiments
+  // that have none be filled in, and typos fixed. A blank value is never sent.
+  const researcherMutation = useMutation({
+    mutationFn: (newResearcher: string) => experimentsApi.patch(id, { researcher: newResearcher }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experiment'] })
+      queryClient.invalidateQueries({ queryKey: ['experiments'] })
+      // Reactor cards show the initials.
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      success('Researcher updated')
+      setEditingResearcher(false)
+    },
+    onError: () => {
+      toastError('Update failed', 'Could not save researcher')
+      setEditingResearcher(false)
     },
   })
 
@@ -206,6 +226,22 @@ export function ExperimentRecordHeader({
       dateMutation.mutate(`${trimmed}T00:00:00`)
     } else {
       setEditingDate(false)
+    }
+  }
+
+  function startResearcherEdit() {
+    setResearcherDraft(experiment.researcher ?? '')
+    setEditingResearcher(true)
+  }
+
+  function confirmResearcher() {
+    const trimmed = researcherDraft.trim()
+    // Blank is not a valid researcher: stay in edit mode rather than clear it.
+    if (!trimmed) return
+    if (trimmed !== experiment.researcher) {
+      researcherMutation.mutate(trimmed)
+    } else {
+      setEditingResearcher(false)
     }
   }
 
@@ -311,7 +347,49 @@ export function ExperimentRecordHeader({
 
         <p className="text-xs text-ink-muted mt-0.5">
           #{experiment.experiment_number}
-          {experiment.researcher && ` · ${experiment.researcher}`}
+          {editingResearcher ? (
+            <>
+              {' · '}
+              <input
+                type="text"
+                value={researcherDraft}
+                onChange={(e) => setResearcherDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') confirmResearcher()
+                  if (e.key === 'Escape') setEditingResearcher(false)
+                }}
+                placeholder="Initials, e.g. MH"
+                aria-label="Researcher"
+                className="w-28 font-mono-data border border-surface-border rounded px-1 bg-surface-raised text-ink-primary"
+                autoFocus
+              />
+              <button
+                onClick={confirmResearcher}
+                disabled={researcherMutation.isPending || !researcherDraft.trim()}
+                className="ml-1 text-status-success hover:opacity-80 disabled:opacity-40"
+                title="Save researcher"
+                aria-label="Save researcher"
+              >
+                ✓
+              </button>
+              <button
+                onClick={() => setEditingResearcher(false)}
+                className="ml-1 text-ink-muted hover:text-ink-secondary"
+                title="Cancel"
+                aria-label="Cancel researcher edit"
+              >
+                ✗
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={startResearcherEdit}
+              className="text-ink-muted hover:text-ink-secondary transition-colors"
+              title="Edit researcher"
+            >
+              {experiment.researcher ? ` · ${experiment.researcher}` : ' · Add researcher'}
+            </button>
+          )}
           {editingDate ? (
             <>
               {' · '}

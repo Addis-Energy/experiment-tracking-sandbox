@@ -47,15 +47,37 @@ def test_create_experiment(client):
         "experiment_id": "CREATE_TEST_001",
         "experiment_number": 8001,
         "status": "ONGOING",
+        "researcher": "MH",
     }
     resp = client.post("/api/experiments", json=payload)
     assert resp.status_code == 201
     assert resp.json()["experiment_id"] == "CREATE_TEST_001"
+    assert resp.json()["researcher"] == "MH"
+
+
+@pytest.mark.parametrize("body", [
+    {"experiment_id": "NO_RES_001"},
+    {"experiment_id": "NO_RES_001", "researcher": ""},
+    {"experiment_id": "NO_RES_001", "researcher": "   "},
+    {"experiment_id": "NO_RES_001", "researcher": None},
+])
+def test_create_experiment_requires_researcher(client, db_session, body):
+    """Researcher is required on create (2026-12-03); nothing is written on a 422."""
+    resp = client.post("/api/experiments", json=body)
+    assert resp.status_code == 422
+    assert "researcher" in resp.text
+    assert db_session.query(Experiment).filter_by(experiment_id="NO_RES_001").first() is None
+
+
+def test_create_experiment_trims_researcher(client):
+    resp = client.post("/api/experiments", json={"experiment_id": "TRIM_RES_001", "researcher": "  jw "})
+    assert resp.status_code == 201
+    assert resp.json()["researcher"] == "jw"
 
 
 def test_create_experiment_duplicate_id_fails(client, db_session):
     _make_experiment(db_session, "DUP_001", 8002)
-    payload = {"experiment_id": "DUP_001", "experiment_number": 8003}
+    payload = {"experiment_id": "DUP_001", "experiment_number": 8003, "researcher": "MH"}
     resp = client.post("/api/experiments", json=payload)
     assert resp.status_code == 409
 
@@ -65,6 +87,36 @@ def test_patch_experiment(client, db_session):
     resp = client.patch("/api/experiments/PATCH_ME_001", json={"status": "COMPLETED"})
     assert resp.status_code == 200
     assert resp.json()["status"] == "COMPLETED"
+
+
+def test_patch_sets_researcher_on_experiment_without_one(client, db_session):
+    """Older experiments have no researcher; the header's edit fills it in (trimmed)."""
+    exp = _make_experiment(db_session, "PATCH_RES_001", 8006)
+    assert exp.researcher is None
+    resp = client.patch("/api/experiments/PATCH_RES_001", json={"researcher": " MH "})
+    assert resp.status_code == 200
+    assert resp.json()["researcher"] == "MH"
+
+
+@pytest.mark.parametrize("value", ["", "   ", None])
+def test_patch_rejects_blank_researcher(client, db_session, value):
+    """An edit may change the researcher but never clear it."""
+    exp = _make_experiment(db_session, "PATCH_RES_002", 8007)
+    exp.researcher = "JW"
+    db_session.commit()
+    resp = client.patch("/api/experiments/PATCH_RES_002", json={"researcher": value})
+    assert resp.status_code == 422
+    db_session.refresh(exp)
+    assert exp.researcher == "JW"
+
+
+def test_patch_without_researcher_leaves_it_alone(client, db_session):
+    exp = _make_experiment(db_session, "PATCH_RES_003", 8008)
+    exp.researcher = "JW"
+    db_session.commit()
+    resp = client.patch("/api/experiments/PATCH_RES_003", json={"status": "COMPLETED"})
+    assert resp.status_code == 200
+    assert resp.json()["researcher"] == "JW"
 
 
 def test_patch_rename_success(client, db_session):
@@ -94,14 +146,14 @@ def test_delete_experiment_404_for_unknown(client):
 # --- B2: next-id and auto-numbering ---
 
 def test_next_id_first_ever(client):
-    """No existing experiments of type → returns PREFIX_001."""
+    """No existing experiments of type â†’ returns PREFIX_001."""
     resp = client.get("/api/experiments/next-id?type=HPHT")
     assert resp.status_code == 200
     assert resp.json()["next_id"] == "HPHT_001"
 
 
 def test_next_id_increments(client, db_session):
-    """Existing HPHT_002 → next is HPHT_003."""
+    """Existing HPHT_002 â†’ next is HPHT_003."""
     db_session.add(Experiment(experiment_id="HPHT_002", experiment_number=9010, status=ExperimentStatus.ONGOING))
     db_session.commit()
     resp = client.get("/api/experiments/next-id?type=HPHT")
@@ -119,8 +171,11 @@ def test_next_id_core_flood_prefix(client):
 
 
 def test_create_experiment_auto_number(client, db_session):
-    """experiment_number omitted → auto-assigned."""
-    resp = client.post("/api/experiments", json={"experiment_id": "AUTONUMBER_001", "status": "ONGOING"})
+    """experiment_number omitted â†’ auto-assigned."""
+    resp = client.post(
+        "/api/experiments",
+        json={"experiment_id": "AUTONUMBER_001", "status": "ONGOING", "researcher": "MH"},
+    )
     assert resp.status_code == 201
     assert resp.json()["experiment_number"] >= 1
 
@@ -436,7 +491,7 @@ def test_list_experiments_description_search(client, db_session):
 def test_list_experiments_survives_duplicate_conditions(client, db_session):
     """_build_list_item used scalar_one_or_none on conditions, so one duplicate
     row 500'd the whole experiments page (issue #109)."""
-    # Pre-dates uq_conditions_experiment_fk (issue #109) — see helper docstring.
+    # Pre-dates uq_conditions_experiment_fk (issue #109) â€” see helper docstring.
     with without_conditions_unique(db_session):
         exp = _make_experiment(db_session, "LISTDUP_001", 63020)
         for string in ("LISTDUP_001", "LISTDUP_STALE"):
@@ -455,7 +510,7 @@ def test_list_experiments_survives_duplicate_conditions(client, db_session):
 def test_get_experiment_survives_duplicate_conditions(client, db_session):
     """get_experiment used scalar_one_or_none on conditions, so one duplicate
     row 500'd the experiment detail page (issue #109)."""
-    # Pre-dates uq_conditions_experiment_fk (issue #109) — see helper docstring.
+    # Pre-dates uq_conditions_experiment_fk (issue #109) â€” see helper docstring.
     with without_conditions_unique(db_session):
         exp = _make_experiment(db_session, "LISTDUP_002", 63021)
         for string in ("LISTDUP_002", "LISTDUP_002_STALE"):
@@ -471,7 +526,7 @@ def test_get_experiment_survives_duplicate_conditions(client, db_session):
 
 
 def test_upsert_additive_no_conditions(client, db_session):
-    """Experiment exists but has no conditions row — should 404."""
+    """Experiment exists but has no conditions row â€” should 404."""
     from sqlalchemy import select, func as sqlfunc
     max_num = db_session.execute(select(sqlfunc.max(Experiment.experiment_number))).scalar() or 0
     exp = Experiment(experiment_id="NOCOND_001", experiment_number=max_num + 1, status=ExperimentStatus.ONGOING)
@@ -723,7 +778,7 @@ def test_patch_rename_dash0_parent_with_replicates_returns_409(client, db_sessio
 def test_patch_rename_lettered_member_not_blocked_by_parent_guard(client, db_session):
     """Regression: renaming a LETTERED MEMBER (not the parent) must never be
     blocked by the group-parent guard, even though its base_experiment_id
-    equals the parent's stem — the guard must gate on the OLD id itself being
+    equals the parent's stem â€” the guard must gate on the OLD id itself being
     a parent spelling, not merely on shared base_experiment_id."""
     parent = _make_experiment(db_session, "SERUM_070", 9062)
     _make_experiment(db_session, "SERUM_070b", 9063)
@@ -739,7 +794,7 @@ def test_patch_rename_lettered_member_not_blocked_by_parent_guard(client, db_ses
 
 def test_patch_rename_sequential_derivation_not_blocked_by_parent_guard(client, db_session):
     """Regression: renaming a SEQUENTIAL re-run (e.g. SERUM_070-2) of a stem
-    that has lettered members must never be blocked — it is not a group
+    that has lettered members must never be blocked â€” it is not a group
     parent and the guard must not treat it as one."""
     _make_experiment(db_session, "SERUM_080", 9065)
     _make_experiment(db_session, "SERUM_080a", 9066)
@@ -1053,14 +1108,14 @@ def test_patch_sample_id_logs_modification(client, db_session):
 
 def test_create_experiment_duplicate_replicate_id_fails(client, db_session):
     _make_experiment(db_session, "DUP_REP_001a", 8100)
-    payload = {"experiment_id": "DUP_REP_001a", "experiment_number": 8101}
+    payload = {"experiment_id": "DUP_REP_001a", "experiment_number": 8101, "researcher": "MH"}
     resp = client.post("/api/experiments", json=payload)
     assert resp.status_code == 409
 
 
 def test_create_replicate_experiment_sets_lineage(client, db_session):
     _make_experiment(db_session, "LINE_REP_001", 8102)
-    payload = {"experiment_id": "LINE_REP_001a", "experiment_number": 8103}
+    payload = {"experiment_id": "LINE_REP_001a", "experiment_number": 8103, "researcher": "MH"}
     resp = client.post("/api/experiments", json=payload)
     assert resp.status_code == 201
 
@@ -1730,7 +1785,7 @@ def test_delete_frees_the_experiment_id_for_reuse(client, db_session):
     _experiment_with_dependents(db_session, "REUSE_ME_001", 7404)
     assert client.delete("/api/experiments/REUSE_ME_001").status_code == 200
     resp = client.post("/api/experiments",
-                       json={"experiment_id": "REUSE_ME_001", "experiment_number": 7405})
+                       json={"experiment_id": "REUSE_ME_001", "experiment_number": 7405, "researcher": "MH"})
     assert resp.status_code == 201
 
 
@@ -1907,7 +1962,7 @@ def test_patch_status_to_completed_is_never_blocked(client, db_session):
 
 
 def test_patch_status_to_ongoing_is_allowed_for_a_serum_vial(client, db_session):
-    """A Serum vial holds no slot, so it can never be blocked — even if it
+    """A Serum vial holds no slot, so it can never be blocked â€” even if it
     carries a stray reactor_number matching an ONGOING HPHT."""
     import datetime as _dt
 

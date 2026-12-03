@@ -13,8 +13,18 @@ def test_experiment_create_requires_experiment_id():
 
 
 def test_experiment_create_valid():
-    e = ExperimentCreate(experiment_id="Serum_MH_001", experiment_number=1)
+    e = ExperimentCreate(experiment_id="Serum_MH_001", experiment_number=1, researcher="MH")
     assert e.experiment_id == "Serum_MH_001"
+    assert e.researcher == "MH"
+
+
+def test_experiment_create_requires_researcher():
+    from pydantic import ValidationError
+    import pytest
+    with pytest.raises(ValidationError):
+        ExperimentCreate(experiment_id="Serum_MH_001")
+    with pytest.raises(ValidationError):
+        ExperimentCreate(experiment_id="Serum_MH_001", researcher="  ")
 
 
 def test_conditions_create_valid():
@@ -42,7 +52,7 @@ def test_experiment_list_item_has_additives_summary():
 
 def test_experiment_create_no_number_required():
     from backend.api.schemas.experiments import ExperimentCreate
-    payload = ExperimentCreate(experiment_id="TEST_001", status="ONGOING")
+    payload = ExperimentCreate(experiment_id="TEST_001", status="ONGOING", researcher="MH")
     assert payload.experiment_number is None
 
 

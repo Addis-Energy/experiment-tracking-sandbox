@@ -50,10 +50,10 @@ def _audit(db, exp_id):
 
 
 def test_create_defaults_false_and_accepts_true(client, db_session):
-    plain = client.post("/api/experiments", json={"experiment_id": "BGA_001"})
+    plain = client.post("/api/experiments", json={"experiment_id": "BGA_001", "researcher": "MH"})
     assert plain.status_code == 201
     assert plain.json()["is_background"] is False
-    bg = client.post("/api/experiments", json={"experiment_id": "BGA_002", "is_background": True})
+    bg = client.post("/api/experiments", json={"experiment_id": "BGA_002", "is_background": True, "researcher": "MH"})
     assert bg.status_code == 201
     assert bg.json()["is_background"] is True
 

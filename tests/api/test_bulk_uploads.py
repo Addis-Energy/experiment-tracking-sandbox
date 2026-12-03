@@ -1165,6 +1165,20 @@ def test_new_experiments_template_experiments_sheet_headers(client):
         assert required in headers, f"Missing column '{required}' in experiments sheet"
 
 
+def test_new_experiments_template_marks_researcher_required(client):
+    """researcher is required for new experiments (2026-12-03): the header carries '*'."""
+    import io as _io
+    import openpyxl
+    resp = client.get("/api/bulk-uploads/templates/new-experiments")
+    wb = openpyxl.load_workbook(_io.BytesIO(resp.content))
+    ws = next(s for s in wb.worksheets if s.title.lower() == "experiments")
+    raw_headers = [str(c.value) for c in ws[1] if c.value]
+    assert "researcher*" in raw_headers
+    instructions = next(s for s in wb.worksheets if s.title.lower() == "instructions")
+    notes = {str(r[0].value): str(r[1].value) for r in instructions.iter_rows() if r[0].value}
+    assert notes["researcher*"].startswith("REQUIRED")
+
+
 def test_new_experiments_template_additives_sheet_headers(client):
     """additives sheet must contain experiment_id, compound, amount, unit."""
     import openpyxl, io as _io

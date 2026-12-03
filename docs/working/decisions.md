@@ -985,3 +985,16 @@ Alembic `b8c4e2d7f9a1`; the 2026-09-08 entry above (dual-write).
 **Decision (Mat, 2026-12-02):** on an existing result, a Master Results row without OVERWRITE=TRUE only fills fields that are NULL. A different value already stored is kept and listed in one file-level warning (row, field, sheet value, app value). OVERWRITE=TRUE remains the explicit way to make the sheet win. Applies to every scalar column and Tube Number. Rejected: tracking per-field app-edit provenance (needs a column on a locked model, and edits arrive through several routes that don't all audit which result they changed), and having OVERWRITE also defer to app values (it would then do almost nothing).
 
 **Why:** the app's results table is now where researchers correct values, and the tracker is re-uploaded routinely; before this, each re-upload silently undid those corrections. Contract details: `docs/LOCKED_COMPONENTS.md` footnote ⁸.
+
+## 2026-12-03 — Researcher required on create; the bulk parser is not changed
+
+**Decision (Mat, 2026-12-03):** every new experiment needs a researcher, and initials are enough.
+- **API:** `POST /api/experiments` refuses a missing, null or blank researcher (422) and trims it. `PATCH` may change it but not clear it (an explicit null or blank is a 422).
+- **App:** the New Experiment wizard has a required Researcher field. The experiment header edits it in place, with "Add researcher" when none is set. Reactor cards show the initials.
+- **Bulk upload:** the template header is `researcher*`, but by Mat's choice the locked `new_experiments.py` was **not** changed. The parser still accepts a blank cell and still falls back to the middle part of a 3-part ID, so `SERUM_Catalyst_038` is stored as "Catalyst". On the bulk side "required" is a template label and documentation only.
+- **Overwrite rows:** a requirement there would apply to new experiments only. A blank cell on an `overwrite=TRUE` row leaves the stored value unchanged, as it already did.
+- **Unaffected:** replicates and auto-created treatments copy the parent's researcher.
+
+**Rejected for now:** rejecting blank-researcher rows in the parser, and dropping the ID fallback. Both need a sign-off on the locked parser. The fallback is the known source of non-initial researchers like "Catalyst", "Dissolution" and "pH".
+
+**Why:** so every new experiment can be attributed. The researcher appears on reactor cards and the experiment header, and is a filter in Data Export and Notes review. Mat chose to leave the locked parser unchanged when offered the reject options.
