@@ -1,3 +1,5 @@
+import math
+from datetime import datetime
 from typing import Optional, Dict, Any, List, Tuple
 
 import structlog
@@ -33,7 +35,7 @@ class ScalarUpsertResult:
 
     __slots__ = (
         "experimental_result", "action", "fields_updated",
-        "fields_preserved", "old_values", "new_values",
+        "fields_preserved", "old_values", "new_values", "conflicts",
     )
 
     def __init__(self, experimental_result: ExperimentalResults, action: str):
@@ -43,6 +45,26 @@ class ScalarUpsertResult:
         self.fields_preserved: List[str] = []
         self.old_values: Dict[str, Any] = {}
         self.new_values: Dict[str, Any] = {}
+        # (field, stored, incoming) for each field a `_fill_blanks_only` caller
+        # supplied but did not write because a different value was stored.
+        self.conflicts: List[Tuple[str, Any, Any]] = []
+
+
+def same_stored_value(stored: Any, incoming: Any) -> bool:
+    """True when an incoming upload value matches what is already stored.
+
+    Floats compare with a tolerance (gas pressure is psi x a constant).
+    Datetimes compare by calendar day: upload sheets carry dates only and
+    arrive naive, while Postgres returns the stored value tz-aware, so a
+    direct == would call every unchanged date a conflict.
+    """
+    if stored is None or incoming is None:
+        return stored is incoming
+    if isinstance(stored, datetime) and isinstance(incoming, datetime):
+        return stored.date() == incoming.date()
+    if isinstance(stored, (int, float)) and isinstance(incoming, (int, float)):
+        return math.isclose(float(stored), float(incoming), rel_tol=1e-9, abs_tol=1e-9)
+    return stored == incoming
 
 
 class ScalarResultsService:
@@ -88,6 +110,13 @@ class ScalarResultsService:
         # every field -- the pre-#116 behaviour, retained for callers that have
         # not opted in. See the overwrite branch below for why this matters.
         sheet_fields = result_data.pop('_sheet_fields', None)
+
+        # Fill-blanks rule (2026-12-02): on the non-overwrite path an opted-in
+        # caller only fills fields that are NULL. A stored value that differs
+        # is kept and reported in `upsert.conflicts` -- it may be a correction
+        # made in the app, and a re-upload of the sheet must not undo it.
+        # OVERWRITE=TRUE is the explicit way to make the sheet win.
+        fill_blanks_only = bool(result_data.pop('_fill_blanks_only', False))
 
         # Issue #122 PR-D: a parser's free-text Description column is a note on
         # the result, not a result column. Since 2026-11-09 it is a 'result_note'
@@ -149,6 +178,7 @@ class ScalarResultsService:
             old_snapshot = {
                 f: getattr(scalar_data, f) for f in SCALAR_UPDATABLE_FIELDS
             }
+            conflicts: List[Tuple[str, Any, Any]] = []
 
             if overwrite:
                 # Issue #116: `result_data` cannot distinguish "the source has
@@ -166,11 +196,18 @@ class ScalarResultsService:
                         setattr(scalar_data, field, result_data.get(field))
             else:
                 for field in SCALAR_UPDATABLE_FIELDS:
-                    if field in result_data:
-                        setattr(scalar_data, field, result_data.get(field))
+                    if field not in result_data:
+                        continue
+                    stored, incoming = old_snapshot[field], result_data.get(field)
+                    if (fill_blanks_only and stored is not None
+                            and not same_stored_value(stored, incoming)):
+                        conflicts.append((field, stored, incoming))
+                        continue
+                    setattr(scalar_data, field, incoming)
 
             # Build change tracking
             upsert = ScalarUpsertResult(experimental_result, action="updated")
+            upsert.conflicts = conflicts
             for field in SCALAR_UPDATABLE_FIELDS:
                 old_val = old_snapshot[field]
                 new_val = getattr(scalar_data, field)

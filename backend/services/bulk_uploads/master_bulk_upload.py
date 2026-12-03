@@ -679,6 +679,34 @@ def _format_value(value: Any) -> str:
     return str(value)
 
 
+# How each ScalarResults field this sheet writes is named in the kept-app-values
+# warning. Gas pressure is shown in MPa, the stored unit, for both sides.
+_CONFLICT_LABELS = {
+    "measurement_date": "Sample Collection Date",
+    "nmr_run_date": "NMR Run Date",
+    "icp_run_date": "ICP Run Date",
+    "gc_run_date": "GC Run Date",
+    "xrd_run_date": "XRD Run Date",
+    "gross_ammonium_concentration_mM": "NH4 (mM)",
+    "h2_concentration": "H2 (ppm)",
+    "h2_concentration_unit": "H2 unit",
+    "gas_sampling_volume_ml": "Gas Volume (mL)",
+    "gas_sampling_pressure_MPa": "Gas Pressure (MPa)",
+    "final_ph": "Sample pH",
+    "final_conductivity_mS_cm": "Sample Conductivity (mS/cm)",
+    "sampling_volume_mL": "Sampled Solution Volume (mL)",
+}
+
+
+def _format_kept_value(value: Any) -> str:
+    """Render a stored or sheet value in the kept-app-values warning."""
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return str(value)
+
+
 def _merge_group(
     members: List[Tuple[int, str, Any]],
 ) -> Tuple[Optional[MergedGroup], List[str], MergeNotes]:
@@ -1083,6 +1111,11 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
     # "<row> (<id>): sheet <cell>, app <stored>". Filled only for vial-days
     # that were written. One conditions lookup per experiment per file.
     reactor_mismatches: List[str] = []
+    # Vial-days written without OVERWRITE whose sheet cells disagreed with a
+    # value already stored, as "<row> (<id>): <field> sheet <x>, app <y>; ...".
+    # The stored value was kept (fill-blanks rule); filled only after the
+    # vial-day's savepoint commits, so a rolled-back vial-day is never named.
+    kept_app_values: List[str] = []
     stored_reactors: Dict[int, Tuple[Optional[int], Optional[str]]] = {}
     # Sheet rows whose vial-day was written; an unreadable reactor cell is only
     # reported for these, since its warning says the rest of the row uploaded.
@@ -1171,6 +1204,10 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
         # kept regardless of value.
         result_data["_overwrite"] = overwrite
         result_data["_sheet_fields"] = sheet_fields
+        # Fill-blanks rule (2026-12-02, Mat's sign-off): without OVERWRITE a
+        # cell only fills a NULL field. A different stored value may be a
+        # correction made in the app, so it is kept and reported below.
+        result_data["_fill_blanks_only"] = True
         result_data = {
             k: v for k, v in result_data.items()
             if v is not None or k.startswith("_")
@@ -1192,8 +1229,17 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
             # Tube Number (issue #135), inside the same SAVEPOINT so a failed
             # vial-day rolls the tube back with everything else. A blank cell
             # clears only on OVERWRITE, and only when the sheet has the column.
+            # Without OVERWRITE a tube only fills a blank (fill-blanks rule).
+            conflicts = [
+                (_CONFLICT_LABELS.get(f, f), stored, incoming)
+                for f, stored, incoming in upsert.conflicts
+            ]
+            stored_tube = exp_result.sample_tube_number
             if tube is not None:
-                exp_result.sample_tube_number = tube
+                if overwrite or stored_tube is None or stored_tube == tube:
+                    exp_result.sample_tube_number = tube
+                else:
+                    conflicts.append((_TUBE_NUMBER, stored_tube, tube))
             elif overwrite and tube_column:
                 exp_result.sample_tube_number = None
 
@@ -1204,6 +1250,14 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
                 updated += 1
             savepoint.commit()
             written_rows.update(rows)
+            if conflicts:
+                kept_app_values.append(
+                    f"{row_num} ({exp_id}): " + "; ".join(
+                        f"{label} sheet {_format_kept_value(incoming)}, "
+                        f"app {_format_kept_value(stored)}"
+                        for label, stored, incoming in conflicts
+                    )
+                )
             for sheet_row in rows:
                 cell = reactor_cells.get(sheet_row)
                 if cell is None:
@@ -1341,6 +1395,19 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
             f"'{_TUBE_NUMBER}' is not a whole number on {len(bad_tube_rows)} "
             f"row(s)" + _rows_clause([str(r) for r in bad_tube_rows])
             + ". Those cells were ignored; the rest of each row was uploaded."
+        )
+
+    if kept_app_values:
+        warnings.append(
+            f"The sheet disagrees with a value already stored on "
+            f"{len(kept_app_values)} vial-day(s), so the upload kept the value "
+            f"already in the app ("
+            + "; ".join(kept_app_values[:10])
+            + (f"; and {len(kept_app_values) - 10} more"
+               if len(kept_app_values) > 10 else "")
+            + "). The app value may be a correction made after the sheet was "
+              "filled in. To replace it with the sheet value, set OVERWRITE to "
+              "TRUE on that row and upload again."
         )
 
     if reactor_mismatches:
