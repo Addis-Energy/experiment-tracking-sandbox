@@ -232,12 +232,23 @@ function ReactorCard({
         </p>
       )}
 
-      <p className="text-xs text-ink-muted" data-testid="reactor-card-last-sampled">
-        Last sampled:{' '}
-        <span className="font-mono-data text-ink-secondary">
-          {card?.last_sampled_date ? formatDateShort(card.last_sampled_date) : PLACEHOLDER}
-        </span>
-      </p>
+      <div className="flex items-baseline justify-between gap-2 text-xs text-ink-muted">
+        <p data-testid="reactor-card-last-sampled">
+          Last sampled:{' '}
+          <span className="font-mono-data text-ink-secondary">
+            {card?.last_sampled_date ? formatDateShort(card.last_sampled_date) : PLACEHOLDER}
+          </span>
+        </p>
+        {occupied && (
+          <span
+            className="shrink-0 truncate font-mono-data font-medium text-ink-secondary"
+            title="Researcher"
+            data-testid="reactor-card-researcher"
+          >
+            {card!.researcher ?? PLACEHOLDER}
+          </span>
+        )}
+      </div>
 
       <div className="mt-auto flex items-center gap-3" data-testid="reactor-card-metrics">
         <span className="text-xs text-ink-muted">

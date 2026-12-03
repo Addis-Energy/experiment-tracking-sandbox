@@ -418,6 +418,17 @@ describe('ReactorCard — experiment-first layout (issue #165)', () => {
       .toHaveTextContent('Last sampled: Nov 6, 2026')
   })
 
+  it('shows the researcher initials on the card face', () => {
+    const { container } = renderGrid([makeCard({ researcher: 'MH' })])
+    expect(within(cardOf(container, 'R05')).getByTestId('reactor-card-researcher')).toHaveTextContent('MH')
+  })
+
+  it('shows a placeholder researcher on an occupied card with none, and nothing on an empty slot', () => {
+    const { container } = renderGrid([makeCard({ researcher: null })])
+    expect(within(cardOf(container, 'R05')).getByTestId('reactor-card-researcher')).toHaveTextContent('—')
+    expect(within(cardOf(container, 'R01')).queryByTestId('reactor-card-researcher')).toBeNull()
+  })
+
   it('shows run H2 to date in g/t, formatted like the run tables', () => {
     const { container } = renderGrid([makeCard({ cumulative_h2_grams_per_ton: 1.234567 })])
     const metrics = within(cardOf(container, 'R05')).getByTestId('reactor-card-metrics')

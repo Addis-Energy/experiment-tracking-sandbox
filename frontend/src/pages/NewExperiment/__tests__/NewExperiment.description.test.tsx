@@ -64,12 +64,18 @@ function wrap(ui: React.ReactElement) {
 }
 
 /** Drive the four-step wizard to submission. `description` is typed into the
- *  Step 1 "Experiment Description (optional)" textarea when given. */
-async function createExperiment(user: ReturnType<typeof userEvent.setup>, description?: string) {
+ *  Step 1 "Experiment Description (optional)" textarea when given; the required
+ *  Researcher field gets `researcher`. */
+async function createExperiment(
+  user: ReturnType<typeof userEvent.setup>,
+  description?: string,
+  researcher = 'MH',
+) {
   await user.selectOptions(screen.getByLabelText(/experiment type/i), 'HPHT')
   await waitFor(() =>
     expect((screen.getByLabelText(/^experiment id/i) as HTMLInputElement).value).toBe('HPHT_900'),
   )
+  await user.type(screen.getByLabelText(/^researcher/i), researcher)
   if (description !== undefined) {
     await user.type(screen.getByPlaceholderText(/describe the experiment/i), description)
   }
@@ -137,6 +143,33 @@ describe('NewExperimentPage — where a new run segment opens (F6)', () => {
     await createExperiment(user)
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/hpht/HPHT_900?segment=HPHT_900'))
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['hpht-run', 'HPHT_900'] })
+  })
+})
+
+describe('NewExperimentPage — required researcher', () => {
+  it('keeps Next disabled until a researcher is entered', async () => {
+    const user = userEvent.setup()
+    wrap(<NewExperimentPage />)
+    await user.selectOptions(screen.getByLabelText(/experiment type/i), 'HPHT')
+    await waitFor(() =>
+      expect((screen.getByLabelText(/^experiment id/i) as HTMLInputElement).value).toBe('HPHT_900'),
+    )
+    const next1 = screen.getByRole('button', { name: /next: conditions/i })
+    // Let the debounced ID check settle so only the researcher gate remains.
+    await new Promise((r) => setTimeout(r, 500))
+    expect(next1).toBeDisabled()
+    await user.type(screen.getByLabelText(/^researcher/i), '   ')
+    expect(next1).toBeDisabled()
+    await user.clear(screen.getByLabelText(/^researcher/i))
+    await user.type(screen.getByLabelText(/^researcher/i), 'MH')
+    await waitFor(() => expect(next1).not.toBeDisabled())
+  })
+
+  it('sends the trimmed researcher in the create payload', async () => {
+    const user = userEvent.setup()
+    wrap(<NewExperimentPage />)
+    await createExperiment(user, undefined, ' JW ')
+    expect(vi.mocked(experimentsApi.create).mock.calls[0][0]).toMatchObject({ researcher: 'JW' })
   })
 })
 

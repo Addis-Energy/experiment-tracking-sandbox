@@ -26,7 +26,7 @@ Auth: All endpoints require `Authorization: Bearer <firebase-id-token>` header.
 | PUT | `/api/experiments/groups/{base_id}/h2-background` | Link the group to a serum H₂ background (issue #144). See below. |
 | DELETE | `/api/experiments/groups/{base_id}/h2-background` | Clear the group's H₂ background link (204). See below. |
 | GET | `/api/experiments/groups/{base_id}/h2-background/rollup` | Background-adjusted H₂ rollup per bucket from `v_results_h2_bkg_adjusted_rollup`. See below. |
-| POST | `/api/experiments` | Create experiment (auto-assigns `experiment_number` if omitted). Optional `is_background` (bool, default false; issue #152) |
+| POST | `/api/experiments` | Create experiment (auto-assigns `experiment_number` if omitted). **`researcher` is required** (string, trimmed; initials are enough; missing, null or blank → 422; 2026-12-03). Optional `is_background` (bool, default false; issue #152) |
 | POST | `/api/experiments/replicates` | Batch-create lettered replicates copying a base experiment's setup, including `is_background` |
 | PATCH | `/api/experiments/{experiment_id}` | Update status, researcher, date, sample_id, experiment_id (rename), is_outlier and is_background. `is_outlier` / `is_background` reject an explicit `null` (422); a changed flag writes one `ModificationsLog` row (`old_values`/`new_values` = `{"is_background": …}`), an unchanged one writes none |
 | PATCH | `/api/experiments/{experiment_id}/status` | Inline status update. Body: `{"status": "COMPLETED"}` |
@@ -630,7 +630,7 @@ Update experiment properties.
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `status` | string (enum) | No | `ONGOING`, `COMPLETED`, `CANCELLED` |
-| `researcher` | string | No | Researcher name or initials |
+| `researcher` | string | No | Researcher name or initials, trimmed. May be changed but not cleared: explicit `null` or blank → 422 (2026-12-03); omit the field to leave it unchanged. The experiment header edits it in place ("Add researcher" when none is set) |
 | `date` | string (ISO 8601) | No | Experiment start date |
 | `sample_id` | string | No | Reference to `SampleInfo.sample_id` |
 | `experiment_id` | string | No | Rename: must be unique; max 100 chars; whitespace stripped before validation |

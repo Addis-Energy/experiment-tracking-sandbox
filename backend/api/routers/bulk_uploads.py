@@ -1022,14 +1022,16 @@ def _get_template_bytes(upload_type: str, mode: Optional[str] = None) -> bytes:
                 "sample_id",
                 "date",
                 "status",
-                "researcher",
+                # Required for new experiments (2026-12-03). The parser strips
+                # '*' from headers, so this still maps to `researcher`.
+                "researcher*",
                 "initial_note",
                 # Issue #152: TRUE marks a background / blank. Blank = inherit
                 # from the -N / _Text parent on create, unchanged on overwrite.
                 "is_background",
                 "overwrite",
             ],
-            required={"experiment_id*"},
+            required={"experiment_id*", "researcher*"},
             example_row=[
                 "HPHT_001", None, "S001", "2026-01-15", "ONGOING", "MH",
                 "Initial setup note", "FALSE", "FALSE",
@@ -1097,7 +1099,10 @@ def _get_template_bytes(upload_type: str, mode: Optional[str] = None) -> bytes:
             ("sample_id", "Sample identifier. Auto-copied from parent for sequential/treatment experiments if left blank. Note: ALL conditions fields are also auto-copied from the parent experiment for sequential/treatment experiments — provide a conditions row to override specific fields."),
             ("date", "Experiment start date (YYYY-MM-DD or Excel date)."),
             ("status", "ONGOING, COMPLETED, CANCELLED, or QUEUED. Defaults to ONGOING."),
-            ("researcher", "Researcher initials. Auto-populated from experiment_id (3-part format) if omitted."),
+            ("researcher*", (
+                "REQUIRED for new experiments. Researcher initials are enough (e.g. MH). "
+                "On overwrite=TRUE rows a blank cell leaves the stored researcher unchanged."
+            )),
             ("initial_note", "Free-text note attached to the experiment at creation."),
             ("is_background", (
                 "TRUE = this experiment is a background / blank (no rock, or a deliberate "

@@ -50,6 +50,7 @@ export function Step4Review({
         <div className="space-y-0">
           {kv('Experiment ID', step1.experimentId)}
           {kv('Type', step1.experimentType)}
+          {kv('Researcher', step1.researcher.trim())}
           {kv('Sample', step1.sampleId)}
           {kv('Date', step1.date)}
           {kv('Status', step1.status)}

@@ -72,7 +72,7 @@ embed the current next-ID hints as placeholder text in the first data row.
 
 **Sheet 1: experiments**
 
-| experiment_id * | sample_id | date | status | initial_note | overwrite | researcher |
+| experiment_id * | sample_id | date | status | initial_note | overwrite | researcher * |
 |---|---|---|---|---|---|---|
 | _(e.g. HPHT_072)_ | | | ONGOING | | | |
 
