@@ -3483,3 +3483,16 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
 - **Tests added:** no (nav test now asserts the link is absent). Full vitest 835 passed (12 fewer than before, the deleted page and badge tests); lint and type-check exit 0.
 - **Verified:** Chrome DevTools: nine sidebar items, `/notes/review` shows Page not found, no console errors, no review-queue request.
 - **Decision logged:** no
+
+## 2026-12-04 | inline — Show XRD phases on run pages (`feat/xrd-phases-on-run-page`)
+- **Why:** XRD data was not visible on run or experiment detail pages. The XRD tab typed its response as `{analysis_date, laboratory}`, but `GET /api/analysis/xrd/{experiment_id}` returns mineral phase rows (`XRDPhaseResponse`), so each row rendered as "XRD — · —" and no mineral ever showed.
+- **Mat's decision:** table only; no chart.
+- **Files changed:** `frontend/src/api/analysis.ts` (`XRDPhase` type replaces `XRDAnalysis`), `pages/ExperimentDetail/AnalysisTab.tsx` (one `Table` per timepoint: Mineral, Amount (%); heading shows day, measurement date, Rwp), new `pages/ExperimentDetail/xrdPhases.ts` (groups by timepoint, largest amount first, no-timepoint group last), `docs/user_guide/USER_MANUAL.md`
+- **Not changed:** backend, schema, the raw-pattern columns in `xrd_analysis` (peak positions and intensities have no endpoint, so no plot is possible yet), the external-analysis rows.
+- **Known gaps:**
+  - XRD is read per segment, so the whole-run view (which opens the last segment) shows the empty state when the XRD rows sit on an earlier segment (HPHT_079: rows on `HPHT_079`, page opens on `HPHT_079-2`). Not changed; an all-segments XRD section on the whole-run view is a possible follow-up.
+  - Only experiments with `xrd_phases` rows (Aeris time-series upload) show data. Whether ActLabs XRD reports link to experiments was not checked.
+  - The "Add Analysis" button the manual's task table mentions does not exist in `AnalysisTab`; pre-existing.
+- **Tests added:** yes. `xrdPhases.test.ts` (6: grouping, ordering, tie-break, date and Rwp pick-up, no input mutation) and `AnalysisTab.test.tsx` (6: table by timepoint, heading, rounding, dash for no amount, no-timepoint label, empty state). Full vitest passed; lint and type-check exit 0.
+- **Verified:** Chrome DevTools on `/hpht/HPHT_079?segment=HPHT_079&tab=xrd` against the dev DB: day 0 and day 55 rows match `xrd_phases`; amounts round to two decimals (a raw-float bug found here, fixed in `51cad38`); no console errors.
+- **Decision logged:** no
