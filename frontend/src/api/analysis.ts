@@ -1,11 +1,14 @@
 import { apiClient } from './client'
 
-export interface XRDAnalysis {
+/** One mineral phase at one timepoint: the shape of `XRDPhaseResponse`
+ *  (backend/api/schemas/analysis.py). */
+export interface XRDPhase {
   id: number
-  experiment_id: string
-  mineral_phases: Record<string, number> | null
-  analysis_date: string | null
-  laboratory: string | null
+  mineral_name: string
+  amount: number | null
+  time_post_reaction_days: number | null
+  measurement_date: string | null
+  rwp: number | null
 }
 
 export interface PXRFReading {
@@ -33,7 +36,7 @@ export interface ExternalAnalysis {
 
 export const analysisApi = {
   getXRD: (experimentId: string) =>
-    apiClient.get<XRDAnalysis[]>(`/analysis/xrd/${experimentId}`).then((r) => r.data),
+    apiClient.get<XRDPhase[]>(`/analysis/xrd/${experimentId}`).then((r) => r.data),
 
   listPXRF: (params?: { skip?: number; limit?: number }) =>
     apiClient.get<PXRFReading[]>('/analysis/pxrf', { params }).then((r) => r.data),
