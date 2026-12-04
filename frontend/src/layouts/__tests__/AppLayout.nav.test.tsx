@@ -6,11 +6,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 vi.mock('@/auth/AuthContext', () => ({
   useAuth: () => ({ user: { email: 'mh@addisenergy.com', displayName: 'MH' }, signOut: vi.fn() }),
 }))
-vi.mock('@/api/experiments', () => ({
-  experimentsApi: {
-    getReviewQueue: vi.fn(() => Promise.resolve({ items: [], total: 0, skip: 0, limit: 1, distinct_texts: [] })),
-  },
-}))
 
 import { AppLayout } from '../AppLayout'
 
@@ -30,8 +25,9 @@ describe('AppLayout navigation', () => {
     const navHrefs = within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.getAttribute('href'))
     expect(navHrefs).toEqual([
       '/', '/experiments', '/hpht', '/core-floods', '/experiments/new', '/bulk-uploads',
-      '/samples', '/chemicals', '/data-export', '/notes/review',
+      '/samples', '/chemicals', '/data-export',
     ])
+    expect(navHrefs).not.toContain('/notes/review')
   })
 
   it('sidebar shows HPHT directly above Core Floods (issue #150)', () => {

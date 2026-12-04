@@ -38,7 +38,6 @@ The sidebar lists these pages in this order (issue #159): the pages you start fr
 | **Samples** (`/samples`) | Browse and manage geological sample inventory. |
 | **Chemicals** (`/chemicals`) | Browse the reagent/compound inventory used in experiment conditions. |
 | **Data Export** (`/data-export`) | Filter experiments (status, type, ID, sample, reactor, description, additive, researcher, experiment start date, last sample date), tick any number, and download one Excel workbook for all of them. |
-| **Notes review** (`/notes/review`) | Global queue of notes flagged for review after the typed-notes migration. Filter by researcher, experiment, type or text; select rows (or every row reading the same text) and mark reviewed, retype, or delete them in one audited action. |
 
 **A wrong address.** A URL that matches no page shows **Page not found** with the address you tried and links to Dashboard, Experiments, HPHT and Core Floods (it used to send you to the Dashboard without a word). A deleted or mistyped experiment or replicate group shows "not found" with a **Back to Experiments** link.
 
