@@ -3464,3 +3464,10 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
   - Results: scoped six-dir run 2045 passed; vitest 847 passed; lint and type-check exit 0; flake8 at the develop baseline.
   - Not browser-verified.
 - **Decision logged:** yes
+
+## 2026-12-04 | inline — New experiment page help text (`chore/new-experiment-copy`)
+- **Why:** Mat wanted the wizard's Step 1 cleaned up. The long Experiment ID hint is replaced by a pointer to the "Experiment ID Naming" Canvas on Slack.
+- **Files changed:** `frontend/src/pages/NewExperiment/Step1BasicInfo.tsx` (ID hint text; Researcher "Initials are fine." hint removed; background caption loses its group-averages sentence)
+- **Tests added:** no. No test asserted the old strings; wizard vitest 56 passed.
+- **Verified:** Chrome DevTools on `/experiments/new` (new hint present, old strings absent, no console errors).
+- **Decision logged:** no
