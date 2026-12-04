@@ -91,7 +91,7 @@ export function Step1BasicInfo({ data, onChange, onNext }: Props) {
         error={idValidation.status === 'taken' ? idValidation.message : undefined}
         hint={
           idValidation.status !== 'taken'
-            ? 'Auto-generated. Edit to use a custom ID (e.g., HPHT_100-2, HPHT_100_Desorption, or a replicate letter like SERUM_001a/b/c — the bare SERUM_001 is replicate 0, the parent). Encode a destructively-sampled timepoint with -t<days>: SERUM_001a-t7 = replicate a sampled at day 7 (decimals allowed, e.g. -t0.5). The day is locked to the ID for all results.'
+            ? "See 'Experiment ID Naming' Canvas on Slack"
             : undefined
         }
         rightElement={idRightElement}
@@ -106,7 +106,6 @@ export function Step1BasicInfo({ data, onChange, onNext }: Props) {
         label="Researcher *"
         value={data.researcher}
         placeholder="e.g. MH"
-        hint="Initials are fine."
         onChange={(e) => onChange({ researcher: e.target.value })}
       />
       <SampleSelector value={data.sampleId} onChange={(id) => onChange({ sampleId: id })} />
@@ -120,7 +119,7 @@ export function Step1BasicInfo({ data, onChange, onNext }: Props) {
         <span>
           Background / blank
           <span className="block text-xs text-ink-muted">
-            No rock, or a deliberate control. Left out of a group&apos;s averages when the group also has samples.
+            No rock, or a deliberate control.
           </span>
         </span>
       </label>
