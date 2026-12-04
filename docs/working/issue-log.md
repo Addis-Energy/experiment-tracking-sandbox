@@ -3464,3 +3464,22 @@ pinned `/{experiment_id}/replicate-group` wrapper are all untouched.
   - Results: scoped six-dir run 2045 passed; vitest 847 passed; lint and type-check exit 0; flake8 at the develop baseline.
   - Not browser-verified.
 - **Decision logged:** yes
+
+## 2026-12-04 | inline — New experiment page help text (`chore/new-experiment-copy`)
+- **Why:** Mat wanted the wizard's Step 1 cleaned up. The long Experiment ID hint is replaced by a pointer to the "Experiment ID Naming" Canvas on Slack.
+- **Files changed:** `frontend/src/pages/NewExperiment/Step1BasicInfo.tsx` (ID hint text; Researcher "Initials are fine." hint removed; background caption loses its group-averages sentence)
+- **Tests added:** no. No test asserted the old strings; wizard vitest 56 passed.
+- **Verified:** Chrome DevTools on `/experiments/new` (new hint present, old strings absent, no console errors).
+- **Decision logged:** no
+
+## 2026-12-04 | inline — Remove the Notes review page (`chore/remove-notes-review-page`)
+- **Why:** Mat asked to delete the Notes review page and its sidebar link. The page existed to empty the `needs_review` queue before PR-D (#122, closed), so it has no remaining job.
+- **Mat's decision:** frontend only. The `GET /api/experiments/notes/review` and `notes/bulk` endpoints and the `needs_review` data stay.
+- **Files changed:**
+  - Deleted `frontend/src/pages/NotesReview.tsx`, `pages/__tests__/NotesReview.test.tsx`, `layouts/__tests__/AppLayout.badge.test.tsx`
+  - `frontend/src/App.tsx` (route), `layouts/AppLayout.tsx` (nav item, count query, badge), `api/experiments.ts` (review-queue and bulk-notes types and client functions only this page used), `layouts/__tests__/AppLayout.nav.test.tsx` (href list; asserts `/notes/review` is gone)
+  - `docs/user_guide/USER_MANUAL.md` (Notes review row), `docs/api/API_REFERENCE.md` (note that no page calls the endpoints)
+- **Not changed:** the backend endpoints, `NoteBadge` and the other `needs_review` readers. A stale `/notes/review` bookmark shows the existing Page not found page.
+- **Tests added:** no (nav test now asserts the link is absent). Full vitest 835 passed (12 fewer than before, the deleted page and badge tests); lint and type-check exit 0.
+- **Verified:** Chrome DevTools: nine sidebar items, `/notes/review` shows Page not found, no console errors, no review-queue request.
+- **Decision logged:** no

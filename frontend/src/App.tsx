@@ -14,7 +14,6 @@ import { SampleDetailPage } from '@/pages/SampleDetail'
 import { ChemicalsPage } from '@/pages/Chemicals'
 import { DataExportPage } from '@/pages/DataExport'
 import { AnalysisPage } from '@/pages/Analysis'
-import { NotesReviewPage } from '@/pages/NotesReview'
 import { CoreFloodListPage, CoreFloodRunPage } from '@/pages/CoreFloods'
 import { HphtListPage, HphtRunPage } from '@/pages/Hpht'
 import { NotFoundPage } from '@/pages/NotFound'
@@ -55,7 +54,6 @@ export default function App() {
           <Route path="/chemicals" element={<ChemicalsPage />} />
           <Route path="/data-export" element={<DataExportPage />} />
           <Route path="/analysis" element={<AnalysisPage />} />
-          <Route path="/notes/review" element={<NotesReviewPage />} />
           {/* Inside the protected layout so a miss keeps the sidebar (issue #159). */}
           <Route path="*" element={<NotFoundPage />} />
         </Route>
