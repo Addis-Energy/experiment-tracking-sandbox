@@ -56,6 +56,20 @@ describe('AnalysisTab XRD', () => {
     expect(await screen.findByText('Day 7 · measured 2026-10-05 · Rwp 4.2')).toBeInTheDocument()
   })
 
+  it('rounds refinement amounts to two decimals and drops trailing zeros', async () => {
+    vi.mocked(analysisApi.getXRD).mockResolvedValue([
+      phase({ mineral_name: 'Amorphous fraction', amount: 35.73574181890453 }),
+      phase({ mineral_name: 'Phlogopite', amount: 0.2219969887733022 }),
+      phase({ mineral_name: 'Fayalite', amount: 69.4 }),
+    ])
+    renderTab()
+    const region = await screen.findByRole('region', { name: 'XRD day 0' })
+    const rows = within(region).getAllByRole('row').slice(1)
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Fayalite69.4', 'Amorphous fraction35.74', 'Phlogopite0.22',
+    ])
+  })
+
   it('shows a dash for a phase with no amount', async () => {
     vi.mocked(analysisApi.getXRD).mockResolvedValue([phase({ mineral_name: 'Albite', amount: null })])
     renderTab()

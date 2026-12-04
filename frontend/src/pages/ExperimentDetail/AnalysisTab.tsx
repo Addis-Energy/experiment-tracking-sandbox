@@ -48,7 +48,7 @@ export function AnalysisTab({ experimentId }: Props) {
               {tp.phases.map((p) => (
                 <TableRow key={p.id}>
                   <Td>{p.mineral_name}</Td>
-                  <TdValue>{p.amount ?? '—'}</TdValue>
+                  <TdValue>{p.amount === null ? '—' : Number(p.amount.toFixed(2))}</TdValue>
                 </TableRow>
               ))}
             </TableBody>
