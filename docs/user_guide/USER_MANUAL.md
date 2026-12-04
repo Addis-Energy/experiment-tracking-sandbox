@@ -114,7 +114,7 @@ Experiments move through a defined lifecycle from creation to completion:
 1. **Create** — Use the New Experiment form (`/experiments/new`) to record the basic metadata: experiment ID, researcher, date, and the associated sample.
 2. **Add Conditions** — Open the experiment's detail view and complete the Conditions section (the Conditions tab scrolls to it): temperature, pH, reactor number, rock mass, water volume, and chemical additives.
 3. **Add Results** — Upload analytical data via Bulk Uploads (preferred for multiple experiments at once) or enter results manually on the Results tab of the experiment detail view. The Results tab and the grouped rollup **display** hydrogen metrics (H₂ ppm/µmol/g/t, Fe²⁺ → H₂ %, pH, conductivity); ammonium fields are still recorded and stored — they remain in the database and Power BI datasets — but are no longer shown in these two on-screen tables. See `REPLICATES.md` for details.
-4. **Analyze** — Use the XRD tab (called Analysis before November 2026) to attach external analyses (XRD, pXRF, SEM, elemental) or view Aeris XRD time-series data.
+4. **Analyze** — Use the XRD tab (called Analysis before November 2026) to attach external analyses (XRD, pXRF, SEM, elemental) or view Aeris XRD time-series data. XRD mineral phases show as one table per timepoint (day, measurement date, Rwp, then each mineral's amount in %). A run with several segments shows the selected segment's XRD, so pick the segment that was measured.
 5. **Complete** — When the experiment is finished, change the status to **Completed** from the Dashboard, a run page's Segments table, or the status select next to the ID in the experiment detail header. Cancelled experiments can be marked **Cancelled**.
 
 ---
