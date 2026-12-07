@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { experimentsApi, type ExperimentListItem, type ExperimentStatus } from '@/api/experiments'
@@ -11,6 +11,10 @@ import {
 import { DateRangeFilter } from '@/components/filters/DateRangeFilter'
 import { SAMPLE_DATE_PRESETS } from '@/components/filters/dateRanges'
 import { labDateOf } from '@/utils/labDate'
+import { useListFilters, type FilterUpdates } from '@/hooks/useListFilters'
+
+/** sessionStorage key holding the list's last query string. */
+const FILTERS_STORAGE_KEY = 'experimentList.filters'
 
 const STATUS_OPTIONS = [
   { value: 'QUEUED', label: 'Queued' },
@@ -43,26 +47,39 @@ const PAGE_SIZES = [25, 50, 100]
 export function ExperimentListPage() {
   const navigate = useNavigate()
 
-  const [statusFilter, setStatusFilter] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
-  const [experimentIdFilter, setExperimentIdFilter] = useState('')
-  const [sampleFilter, setSampleFilter] = useState('')
-  const [reactorFilter, setReactorFilter] = useState('')
-  const [descriptionFilter, setDescriptionFilter] = useState('')
-  const [dateFrom, setDateFrom] = useState('')
-  const [dateTo, setDateTo] = useState('')
+  // Filters live in the URL (Back returns to the same view) and are remembered
+  // for the tab's session, so leaving via the breadcrumb or sidebar keeps them.
+  const filters = useListFilters(FILTERS_STORAGE_KEY)
+  const statusFilter = filters.get('status')
+  const typeFilter = filters.get('type')
+  const experimentIdFilter = filters.get('id')
+  const sampleFilter = filters.get('sample')
+  const reactorFilter = filters.get('reactor')
+  const descriptionFilter = filters.get('description')
+  const dateFrom = filters.get('from')
+  const dateTo = filters.get('to')
   // Issue #168: latest sample (last result) date bounds.
-  const [lastFrom, setLastFrom] = useState('')
-  const [lastTo, setLastTo] = useState('')
-  const [backgroundFilter, setBackgroundFilter] = useState('')
-  const [skip, setSkip] = useState(0)
-  const [limit, setLimit] = useState(25)
-  const [groupReplicates, setGroupReplicates] = useState(true)
+  const lastFrom = filters.get('last_from')
+  const lastTo = filters.get('last_to')
+  const backgroundFilter = filters.get('background')
+  const limitParam = Number(filters.get('limit'))
+  const limit = PAGE_SIZES.includes(limitParam) ? limitParam : PAGE_SIZES[0]
+  const pageParam = Math.floor(Number(filters.get('page')))
+  const skip = (pageParam > 1 ? pageParam - 1 : 0) * limit
+  const groupReplicates = filters.get('group') !== '0'
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set())
+
+  /** Change filter fields and go back to page 1. */
+  const setFilters = (updates: FilterUpdates) => filters.set({ ...updates, page: '' })
+  const goToSkip = (nextSkip: number) => {
+    const page = Math.floor(nextSkip / limit) + 1
+    filters.set({ page: page > 1 ? String(page) : '' })
+  }
 
   const queryKey = ['experiments', statusFilter, typeFilter, experimentIdFilter, sampleFilter, reactorFilter, descriptionFilter, dateFrom, dateTo, lastFrom, lastTo, backgroundFilter, skip, limit, groupReplicates]
   const { data, isLoading, error } = useQuery({
     queryKey,
+    enabled: !filters.restoring,
     queryFn: () => experimentsApi.list({
       status: statusFilter || undefined,
       experiment_type: typeFilter || undefined,
@@ -81,7 +98,6 @@ export function ExperimentListPage() {
     }),
   })
 
-  const resetPage = () => setSkip(0)
   const totalPages = data ? Math.ceil(data.total / limit) : 0
   const currentPage = Math.floor(skip / limit) + 1
   const hasActiveFilters = !!(statusFilter || typeFilter || experimentIdFilter || sampleFilter || reactorFilter || descriptionFilter || dateFrom || dateTo || lastFrom || lastTo || backgroundFilter)
@@ -120,7 +136,7 @@ export function ExperimentListPage() {
               options={STATUS_OPTIONS}
               placeholder="All statuses"
               value={statusFilter}
-              onChange={(e) => { setStatusFilter(e.target.value); resetPage() }}
+              onChange={(e) => setFilters({ status: e.target.value })}
             />
           </div>
           <div className="w-44">
@@ -130,7 +146,7 @@ export function ExperimentListPage() {
               options={BACKGROUND_OPTIONS}
               placeholder="Samples and backgrounds"
               value={backgroundFilter}
-              onChange={(e) => { setBackgroundFilter(e.target.value); resetPage() }}
+              onChange={(e) => setFilters({ background: e.target.value })}
             />
           </div>
           <div className="w-40">
@@ -139,35 +155,35 @@ export function ExperimentListPage() {
               options={TYPE_OPTIONS}
               placeholder="All types"
               value={typeFilter}
-              onChange={(e) => { setTypeFilter(e.target.value); resetPage() }}
+              onChange={(e) => setFilters({ type: e.target.value })}
             />
           </div>
           <div className="w-44">
-            <Input
+            <TextFilterInput
               placeholder="Experiment ID…"
               value={experimentIdFilter}
-              onChange={(e) => { setExperimentIdFilter(e.target.value); resetPage() }}
+              onCommit={(v) => setFilters({ id: v })}
             />
           </div>
           <div className="w-36">
-            <Input
+            <TextFilterInput
               placeholder="Sample ID…"
               value={sampleFilter}
-              onChange={(e) => { setSampleFilter(e.target.value); resetPage() }}
+              onCommit={(v) => setFilters({ sample: v })}
             />
           </div>
           <div className="w-24">
-            <Input
+            <TextFilterInput
               placeholder="Reactor"
               value={reactorFilter}
-              onChange={(e) => { setReactorFilter(e.target.value); resetPage() }}
+              onCommit={(v) => setFilters({ reactor: v })}
             />
           </div>
           <div className="w-44">
-            <Input
+            <TextFilterInput
               placeholder="Description…"
               value={descriptionFilter}
-              onChange={(e) => { setDescriptionFilter(e.target.value); resetPage() }}
+              onCommit={(v) => setFilters({ description: v })}
             />
           </div>
           <label className="flex items-center gap-1.5 text-xs text-ink-secondary pb-2 cursor-pointer select-none">
@@ -175,7 +191,7 @@ export function ExperimentListPage() {
               type="checkbox"
               aria-label="Group replicates"
               checked={groupReplicates}
-              onChange={(e) => { setGroupReplicates(e.target.checked); resetPage() }}
+              onChange={(e) => setFilters({ group: e.target.checked ? '' : '0' })}
               className="accent-brand-red"
             />
             Group replicates
@@ -185,11 +201,11 @@ export function ExperimentListPage() {
               variant="ghost"
               size="sm"
               aria-label="Clear filters"
-              onClick={() => {
-                setStatusFilter(''); setTypeFilter(''); setExperimentIdFilter('')
-                setSampleFilter(''); setReactorFilter(''); setDescriptionFilter(''); setBackgroundFilter('')
-                setDateFrom(''); setDateTo(''); setLastFrom(''); setLastTo(''); resetPage()
-              }}
+              // Page size and "Group replicates" are view settings, not filters: kept.
+              onClick={() => setFilters({
+                status: '', type: '', id: '', sample: '', reactor: '', description: '',
+                background: '', from: '', to: '', last_from: '', last_to: '',
+              })}
             >
               Clear
             </Button>
@@ -200,13 +216,13 @@ export function ExperimentListPage() {
             title="Experiment start date"
             hint="When the run began"
             value={{ begin: dateFrom, end: dateTo }}
-            onChange={(r) => { setDateFrom(r.begin); setDateTo(r.end); resetPage() }}
+            onChange={(r) => setFilters({ from: r.begin, to: r.end })}
           />
           <DateRangeFilter
             title="Last sample date"
             hint="Its most recent dated result"
             value={{ begin: lastFrom, end: lastTo }}
-            onChange={(r) => { setLastFrom(r.begin); setLastTo(r.end); resetPage() }}
+            onChange={(r) => setFilters({ last_from: r.begin, last_to: r.end })}
             presets={SAMPLE_DATE_PRESETS}
           />
         </div>
@@ -270,7 +286,7 @@ export function ExperimentListPage() {
               {PAGE_SIZES.map((size) => (
                 <button
                   key={size}
-                  onClick={() => { setLimit(size); resetPage() }}
+                  onClick={() => setFilters({ limit: size === PAGE_SIZES[0] ? '' : String(size) })}
                   className={`px-2 py-0.5 rounded ${limit === size ? 'bg-surface-raised text-ink-primary' : 'hover:text-ink-secondary'}`}
                 >
                   {size}
@@ -283,7 +299,7 @@ export function ExperimentListPage() {
                 variant="ghost"
                 size="xs"
                 disabled={skip === 0}
-                onClick={() => setSkip(Math.max(0, skip - limit))}
+                onClick={() => goToSkip(Math.max(0, skip - limit))}
               >
                 ←
               </Button>
@@ -291,7 +307,7 @@ export function ExperimentListPage() {
                 variant="ghost"
                 size="xs"
                 disabled={skip + limit >= data.total}
-                onClick={() => setSkip(skip + limit)}
+                onClick={() => goToSkip(skip + limit)}
               >
                 →
               </Button>
@@ -300,6 +316,54 @@ export function ExperimentListPage() {
         </>
       )}
     </div>
+  )
+}
+
+/** Delay before a typed text filter is written to the URL (and fetched). */
+const TEXT_FILTER_DEBOUNCE_MS = 300
+
+interface TextFilterInputProps {
+  placeholder: string
+  /** The value in the URL. */
+  value: string
+  /** Called with the typed value once typing pauses. */
+  onCommit: (value: string) => void
+}
+
+/**
+ * A text filter that keeps what is typed in local state and writes it to the URL
+ * after a pause. Binding the input straight to the URL loses keystrokes: the app
+ * runs react-router with `v7_startTransition`, so each URL update renders late and
+ * the input briefly shows the previous value, overwriting fast typing.
+ */
+function TextFilterInput({ placeholder, value, onCommit }: TextFilterInputProps) {
+  const [draft, setDraft] = useState(value)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Take a value from the URL (Back, Clear, restore) only when no write of ours
+  // is pending; otherwise a late URL update would overwrite the typing.
+  useEffect(() => {
+    if (timer.current === null) setDraft(value)
+  }, [value])
+
+  useEffect(() => () => {
+    if (timer.current !== null) clearTimeout(timer.current)
+  }, [])
+
+  return (
+    <Input
+      placeholder={placeholder}
+      value={draft}
+      onChange={(e) => {
+        const next = e.target.value
+        setDraft(next)
+        if (timer.current !== null) clearTimeout(timer.current)
+        timer.current = setTimeout(() => {
+          timer.current = null
+          onCommit(next)
+        }, TEXT_FILTER_DEBOUNCE_MS)
+      }}
+    />
   )
 }
 

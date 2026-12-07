@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ToastProvider } from '@/components/ui'
 
 vi.mock('@/api/experiments', () => ({
@@ -62,6 +62,8 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 beforeEach(() => {
   queryClient.clear()
+  // The page remembers its filters in sessionStorage; jsdom keeps it across tests.
+  window.sessionStorage.clear()
 })
 
 describe('ExperimentListPage — pagination reset on filter', () => {
@@ -206,6 +208,177 @@ describe('ExperimentListPage — pagination reset on filter', () => {
     expect(lastCall?.skip).toBe(25)
   })
 }) // closes describe block
+
+describe('ExperimentListPage — filters survive leaving the page', () => {
+  const STORAGE_KEY = 'experimentList.filters'
+
+  function SearchDisplay() {
+    return <div data-testid="search">{useLocation().search}</div>
+  }
+
+  /** The list plus a stand-in detail page whose breadcrumb is a bare /experiments link. */
+  function renderWithRoutes(initialEntry: string) {
+    return render(
+      // Same as main.tsx and App.tsx: StrictMode runs effects twice, and
+      // v7_startTransition makes URL updates render late. Together they let an
+      // unfiltered fetch slip out before a restore, and dropped keystrokes from
+      // URL-bound text inputs.
+      <React.StrictMode>
+        <MemoryRouter
+          initialEntries={[initialEntry]}
+          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+          <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+              <Routes>
+                <Route path="/experiments" element={<><ExperimentListPage /><SearchDisplay /></>} />
+                <Route path="/detail" element={<a href="#back">detail</a>} />
+              </Routes>
+              <NavLinks />
+            </ToastProvider>
+          </QueryClientProvider>
+        </MemoryRouter>
+      </React.StrictMode>,
+    )
+  }
+
+  function NavLinks() {
+    const navigate = useNavigate()
+    return (
+      <>
+        <button onClick={() => navigate('/detail')}>open detail</button>
+        <button onClick={() => navigate('/experiments')}>breadcrumb</button>
+        <button onClick={() => navigate(-1)}>browser back</button>
+      </>
+    )
+  }
+
+  beforeEach(() => {
+    vi.mocked(experimentsApi.list).mockImplementation(async (params) => {
+      const skip = params?.skip ?? 0
+      const limit = params?.limit ?? LIMIT
+      return { items: makeItems(skip, limit), total: TOTAL, skip, limit }
+    })
+  })
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  it('reads every filter from the URL', async () => {
+    renderWithRoutes(
+      '/experiments?status=COMPLETED&type=HPHT&id=HPHT_0&sample=R1&reactor=3&description=magnetite'
+      + '&background=true&from=2026-01-01&to=2026-02-01&last_from=2026-03-01&last_to=2026-04-01'
+      + '&limit=50&page=2&group=0',
+    )
+    await waitFor(() => expect(experimentsApi.list).toHaveBeenCalled())
+    expect(vi.mocked(experimentsApi.list).mock.calls[0][0]).toMatchObject({
+      status: 'COMPLETED', experiment_type: 'HPHT', search: 'HPHT_0', sample_id: 'R1',
+      description: 'magnetite', is_background: true,
+      date_from: '2026-01-01', date_to: '2026-02-01',
+      last_result_from: '2026-03-01', last_result_to: '2026-04-01',
+      skip: 50, limit: 50, group_replicates: undefined,
+    })
+    expect(screen.getByPlaceholderText('Experiment ID…')).toHaveValue('HPHT_0')
+    expect(screen.getByRole('combobox', { name: /status filter/i })).toHaveValue('COMPLETED')
+    expect(screen.getByRole('checkbox', { name: /group replicates/i })).not.toBeChecked()
+  })
+
+  it('writes a filter change to the URL and drops the page number', async () => {
+    renderWithRoutes('/experiments?page=2')
+    await waitFor(() => expect(screen.getByText('Page 2 of 4')).toBeInTheDocument())
+    fireEvent.change(screen.getByRole('combobox', { name: /status filter/i }), {
+      target: { value: 'ONGOING' },
+    })
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?status=ONGOING'))
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe('status=ONGOING')
+  })
+
+  it('keeps every character of fast typing and fetches once per pause', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderWithRoutes('/experiments')
+    await waitFor(() => expect(screen.getByText('Page 1 of 4')).toBeInTheDocument())
+    vi.mocked(experimentsApi.list).mockClear()
+
+    const input = screen.getByPlaceholderText('Experiment ID…')
+    await user.type(input, 'HPHT_1')
+    expect(input).toHaveValue('HPHT_1')
+
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?id=HPHT_1'))
+    expect(input).toHaveValue('HPHT_1')
+    const searches = vi.mocked(experimentsApi.list).mock.calls.map(([p]) => p?.search)
+    expect(searches).toEqual(['HPHT_1'])
+  })
+
+  it('ignores a page size that is not offered', async () => {
+    renderWithRoutes('/experiments?limit=100000')
+    await waitFor(() => expect(experimentsApi.list).toHaveBeenCalled())
+    expect(vi.mocked(experimentsApi.list).mock.calls[0][0]?.limit).toBe(LIMIT)
+  })
+
+  it('keeps the filters when coming back with the browser Back button', async () => {
+    const user = userEvent.setup()
+    renderWithRoutes('/experiments')
+    await waitFor(() => expect(screen.getByText('Page 1 of 4')).toBeInTheDocument())
+    await user.type(screen.getByPlaceholderText('Description…'), 'pyrite')
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?description=pyrite'))
+    await user.click(screen.getByRole('button', { name: 'open detail' }))
+    await user.click(screen.getByRole('button', { name: 'browser back' }))
+
+    expect(await screen.findByPlaceholderText('Description…')).toHaveValue('pyrite')
+    expect(vi.mocked(experimentsApi.list).mock.calls.at(-1)![0]?.description).toBe('pyrite')
+  })
+
+  it('restores the filters when coming back through a bare /experiments link', async () => {
+    const user = userEvent.setup()
+    renderWithRoutes('/experiments')
+    await waitFor(() => expect(screen.getByText('Page 1 of 4')).toBeInTheDocument())
+    fireEvent.change(screen.getByRole('combobox', { name: /status filter/i }), {
+      target: { value: 'COMPLETED' },
+    })
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?status=COMPLETED'))
+    fireEvent.click(await screen.findByRole('button', { name: '→' }))
+    await waitFor(() => expect(screen.getByText('Page 2 of 4')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'open detail' }))
+    vi.mocked(experimentsApi.list).mockClear()
+    await user.click(screen.getByRole('button', { name: 'breadcrumb' }))
+
+    await waitFor(() => expect(screen.getByText('Page 2 of 4')).toBeInTheDocument())
+    expect(screen.getByTestId('search')).toHaveTextContent('?status=COMPLETED&page=2')
+    expect(screen.getByRole('combobox', { name: /status filter/i })).toHaveValue('COMPLETED')
+    // No unfiltered request goes out before the saved filters are put back.
+    for (const [params] of vi.mocked(experimentsApi.list).mock.calls) {
+      expect(params?.status).toBe('COMPLETED')
+    }
+  })
+
+  it('Clear forgets the filters but keeps page size and grouping', async () => {
+    const user = userEvent.setup()
+    renderWithRoutes('/experiments?status=ONGOING&limit=50&group=0')
+    await waitFor(() => expect(experimentsApi.list).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?limit=50&group=0'))
+
+    await user.click(screen.getByRole('button', { name: 'open detail' }))
+    await user.click(screen.getByRole('button', { name: 'breadcrumb' }))
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('?limit=50&group=0'))
+    expect(screen.getByRole('combobox', { name: /status filter/i })).toHaveValue('')
+  })
+
+  it('still works when sessionStorage is unavailable', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    renderWithRoutes('/experiments')
+    await waitFor(() => expect(screen.getByText('Page 1 of 4')).toBeInTheDocument())
+    fireEvent.change(screen.getByRole('combobox', { name: /status filter/i }), {
+      target: { value: 'QUEUED' },
+    })
+    await waitFor(() => {
+      expect(vi.mocked(experimentsApi.list).mock.calls.at(-1)![0]?.status).toBe('QUEUED')
+    })
+  })
+})
 
 function makeGroupedItem(): ExperimentListItem {
   const base = {
