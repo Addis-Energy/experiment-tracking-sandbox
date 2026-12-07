@@ -71,6 +71,7 @@ from backend.services.bulk_uploads.replicate_routing import combine_replicate_id
 from backend.services.result_merge_utils import (
     TIMEPOINT_TOLERANCE_DAYS,
     normalize_timepoint,
+    update_cumulative_times_for_chains,
 )
 from database.experiment_id_parser import split_timepoint_token
 from database.models.conditions import ExperimentalConditions
@@ -1145,6 +1146,7 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
     # vial-day spanned more than one row.
     comparable_rows = 0
     disagreement_rows: List[int] = []
+    chain_fks: set[int] = set()
     for row_num, rows, exp_id, time_post_reaction, row, check, overwrite in merged_entries:
         # _parse_text, not `str(cell or "")`: pandas reads a blank cell as
         # float('nan'), which is TRUTHY, so the latter stored the literal text
@@ -1208,6 +1210,9 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
         # cell only fills a NULL field. A different stored value may be a
         # correction made in the app, so it is kept and reported below.
         result_data["_fill_blanks_only"] = True
+        # 2026-12-07 (Mat's sign-off, LOCKED_COMPONENTS ⁹): skip the per-row
+        # cumulative-time recompute; each chain is recomputed once after the loop.
+        result_data["_defer_chain_update"] = True
         result_data = {
             k: v for k, v in result_data.items()
             if v is not None or k.startswith("_")
@@ -1249,6 +1254,8 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
             else:
                 updated += 1
             savepoint.commit()
+            # Only a committed vial-day names a chain to recompute (⁹).
+            chain_fks.add(exp_result.experiment_fk)
             written_rows.update(rows)
             if conflicts:
                 kept_app_values.append(
@@ -1312,6 +1319,22 @@ def _process_bytes(db: Session, file_bytes: bytes) -> MasterUploadResult:
         except Exception as exc:
             savepoint.rollback()
             row_errors.append((row_num, f"Row {row_num} ({exp_id}): unexpected error — {exc}"))
+
+    # One cumulative-time recompute per lineage chain, in its own SAVEPOINT
+    # (⁹). Every vial-day above is already committed to its own SAVEPOINT, so
+    # a failure here costs only the cumulative times, which the next result
+    # write for each experiment recomputes.
+    if chain_fks:
+        chain_savepoint = db.begin_nested()
+        try:
+            update_cumulative_times_for_chains(db, chain_fks)
+            chain_savepoint.commit()
+        except Exception as exc:
+            chain_savepoint.rollback()
+            warnings.append(
+                f"Cumulative times could not be recalculated for this upload ({exc}); "
+                "they update on the next result write for each experiment."
+            )
 
     # created + updated no longer equals the sheet row count once rows merge,
     # so say so plainly rather than leaving the numbers unexplained. Silent

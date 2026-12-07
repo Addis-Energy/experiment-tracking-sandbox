@@ -3744,3 +3744,74 @@ def test_scalar_service_without_the_flag_still_replaces(db_session: Session):
 
     assert upsert.experimental_result.scalar_data.final_ph == pytest.approx(8.0)
     assert upsert.conflicts == []
+
+
+# ---------------------------------------------------------------------------
+# Cumulative times recomputed once per lineage chain (2026-12-07, Mat's
+# sign-off on this locked parser: Azure upload speed). LOCKED_COMPONENTS ⁹.
+# ---------------------------------------------------------------------------
+
+_MAX_TIME_SQL = "max(experimental_results.time_post_reaction_days)"
+
+
+def _seed_cq_chain(db: Session, base: str, num: int) -> tuple[Experiment, Experiment]:
+    parent = _seed_experiment(db, base, num)
+    child = _seed_experiment(db, f"{base}-2", num + 1)
+    child.parent_experiment_fk = parent.id
+    db.flush()
+    return parent, child
+
+
+def _cq_rows(base: str) -> list[list]:
+    return [_v3_row(base, d, description=f"Day {d:g}") for d in (1.0, 4.0, 7.0)]
+
+
+def _cq_child_rows(base: str) -> list[list]:
+    return [_v3_row(f"{base}-2", d, description=f"Day {d:g}") for d in (2.0, 5.0, 9.0)]
+
+
+def _cumulative_by_day(db: Session, exp: Experiment) -> dict[float, float]:
+    db.expire_all()
+    return {
+        r.time_post_reaction_days: r.cumulative_time_post_reaction_days
+        for r in db.query(ExperimentalResults).filter_by(experiment_fk=exp.id)
+    }
+
+
+def test_master_upload_recomputes_cumulative_once_per_chain(db_session: Session):
+    from tests.api.test_query_counts import count_queries
+
+    _seed_cq_chain(db_session, "HPHT_CQ_001", 98101)
+    sheet = _master_excel_v3(_cq_rows("HPHT_CQ_001") + _cq_child_rows("HPHT_CQ_001"))
+    with count_queries() as statements:
+        result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    assert result.errors == []
+    assert result.created == 6
+    assert len([s for s in statements if _MAX_TIME_SQL in s]) == 1
+
+
+def test_deferred_recompute_matches_per_row_result(db_session: Session):
+    from backend.services.result_merge_utils import update_cumulative_times_for_chain
+
+    parent, child = _seed_cq_chain(db_session, "HPHT_CQ_002", 98111)
+    MasterBulkUploadService.from_bytes_ex(
+        db_session, _master_excel_v3(_cq_rows("HPHT_CQ_002") + _cq_child_rows("HPHT_CQ_002")))
+
+    after_upload = (_cumulative_by_day(db_session, parent), _cumulative_by_day(db_session, child))
+    update_cumulative_times_for_chain(db_session, child.id)
+    assert (_cumulative_by_day(db_session, parent), _cumulative_by_day(db_session, child)) == after_upload
+    assert after_upload[0] == {1.0: 1.0, 4.0: 4.0, 7.0: 7.0}
+    assert after_upload[1][9.0] == pytest.approx(7.0 + 9.0)
+
+
+def test_failed_row_does_not_block_chain_recompute(db_session: Session):
+    parent, child = _seed_cq_chain(db_session, "HPHT_CQ_003", 98121)
+    sheet = _master_excel_v3(
+        _cq_rows("HPHT_CQ_003") + [_v3_row("HPHT_CQ_009", 3.0)] + _cq_child_rows("HPHT_CQ_003"))
+    result = MasterBulkUploadService.from_bytes_ex(db_session, sheet)
+
+    assert len(result.errors) == 1 and "HPHT_CQ_009" in result.errors[0]
+    assert result.created == 6
+    assert _cumulative_by_day(db_session, parent) == {1.0: 1.0, 4.0: 4.0, 7.0: 7.0}
+    assert _cumulative_by_day(db_session, child) == {2.0: 9.0, 5.0: 12.0, 9.0: 16.0}
