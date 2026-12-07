@@ -171,7 +171,7 @@ class ScalarResultsService:
             )
 
         # Find or create ExperimentalResults with deterministic timepoint merge rules.
-        experimental_result = ScalarResultsService._find_or_create_experimental_result(
+        experimental_result, timepoint_rows = ScalarResultsService._find_or_create_experimental_result(
             db=db,
             experiment=experiment,
             time_post_reaction=time_post_reaction,
@@ -309,6 +309,7 @@ class ScalarResultsService:
             db=db,
             experiment_fk=experiment.id,
             time_post_reaction=result_data.get('time_post_reaction'),
+            candidates=timepoint_rows,
         )
 
         # Recalculate cumulative times for the entire lineage chain
@@ -447,9 +448,13 @@ class ScalarResultsService:
         experiment: Experiment,
         time_post_reaction: float = None,
         incoming_data_type: str = "scalar",
-    ) -> ExperimentalResults:
+    ) -> Tuple[ExperimentalResults, List[ExperimentalResults]]:
         """
         Find existing ExperimentalResults or create new one.
+
+        Also returns the timepoint's candidate rows (with a newly created row
+        appended), so ``ensure_primary_result_for_timepoint`` need not look
+        them up again (2026-12-07).
         Reuses any existing result for the same time point (Scalar service handles updates/merges).
 
         A legacy NULL-time row is never adopted: a re-upload with a time creates
@@ -463,7 +468,8 @@ class ScalarResultsService:
             time_post_reaction: Time point in days (optional)
 
         Returns:
-            ExperimentalResults object (new or existing)
+            ``(row, candidates)``: the ExperimentalResults row (new or
+            existing) and every row of its timepoint bucket.
         """
         candidates = find_timepoint_candidates(
             db=db,
@@ -472,12 +478,13 @@ class ScalarResultsService:
         )
         existing = choose_parent_candidate(candidates, incoming_data_type=incoming_data_type)
         if existing:
-            return existing
-        return create_experimental_result_row(
+            return existing, candidates
+        created = create_experimental_result_row(
             db=db,
             experiment=experiment,
             time_post_reaction=time_post_reaction,
         )
+        return created, [*candidates, created]
 
     @staticmethod
     def get_scalar_results_for_experiment(db: Session, experiment_id: str) -> List[ScalarResults]:

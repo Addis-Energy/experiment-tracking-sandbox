@@ -172,13 +172,19 @@ def ensure_primary_result_for_timepoint(
     db: Session,
     experiment_fk: int,
     time_post_reaction: Optional[float],
+    candidates: Optional[List[ExperimentalResults]] = None,
 ) -> Optional[ExperimentalResults]:
     """
     Enforce a single primary row for an experiment/timepoint bucket.
 
+    ``candidates``: the bucket's rows when the caller already looked them up
+    with ``find_timepoint_candidates`` (plus any row it created since), to
+    save a second query. ``None`` looks them up here.
+
     Returns the selected primary row, or None if no candidates exist.
     """
-    candidates = find_timepoint_candidates(db, experiment_fk, time_post_reaction)
+    if candidates is None:
+        candidates = find_timepoint_candidates(db, experiment_fk, time_post_reaction)
     if not candidates:
         return None
 

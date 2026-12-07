@@ -128,3 +128,65 @@ def test_overwrite_same_date_is_not_rewritten_but_blank_still_clears(db_session)
     assert upsert.fields_updated == ["final_ph"]
     assert _stored(db_session, exp).final_ph is None
     assert not any("measurement_date" in s for s in _scalar_updates(statements))
+
+
+# ── Task 4: the timepoint's candidate rows are looked up once per upsert ─────
+
+BUCKET_LOOKUP = "time_post_reaction_bucket_days BETWEEN"
+
+
+def _bucket_lookups(statements: list[str]) -> list[str]:
+    return [s for s in statements if "FROM experimental_results" in s and BUCKET_LOOKUP in s]
+
+
+def test_scalar_upsert_looks_up_timepoint_once(db_session):
+    exp = _seed(db_session, "HPHT_NOOP5", 9301005)
+    with count_queries() as statements:
+        ScalarResultsService.create_scalar_result_ex(
+            db_session, exp.experiment_id, {"time_post_reaction": 7.0, "final_ph": 7.5},
+        )
+    assert len(_bucket_lookups(statements)) == 1
+
+
+def test_new_row_is_primary_without_second_lookup(db_session):
+    exp = _seed(db_session, "HPHT_NOOP6", 9301006)
+    upsert = ScalarResultsService.create_scalar_result_ex(
+        db_session, exp.experiment_id, {"time_post_reaction": 14.0, "final_ph": 7.5},
+    )
+    assert upsert.action == "created"
+    row = upsert.experimental_result
+    assert row.is_primary_timepoint_result is True
+    assert row.time_post_reaction_bucket_days == 14.0
+
+
+def test_existing_primary_kept_when_icp_row_exists(db_session):
+    from database.models.results import ICPResults
+
+    exp = Experiment(experiment_id="HPHT_NOOP7", experiment_number=9301007)
+    db_session.add(exp)
+    db_session.flush()
+    icp_row = ExperimentalResults(experiment_fk=exp.id, time_post_reaction_days=7.0,
+                                  time_post_reaction_bucket_days=7.0,
+                                  is_primary_timepoint_result=True)
+    scalar_row = ExperimentalResults(experiment_fk=exp.id, time_post_reaction_days=7.0,
+                                     time_post_reaction_bucket_days=7.0,
+                                     is_primary_timepoint_result=False)
+    db_session.add_all([icp_row, scalar_row])
+    db_session.flush()
+    db_session.add_all([ICPResults(result_id=icp_row.id, fe=1.0),
+                        ScalarResults(result_id=scalar_row.id, final_ph=6.0)])
+    db_session.flush()
+    db_session.expire_all()
+
+    upsert = ScalarResultsService.create_scalar_result_ex(
+        db_session, "HPHT_NOOP7", {"time_post_reaction": 7.0, "gross_ammonium_concentration_mM": 2.0},
+    )
+    db_session.flush()
+    assert upsert.experimental_result.id == icp_row.id
+    db_session.expire_all()
+    primaries = (
+        db_session.query(ExperimentalResults)
+        .filter_by(experiment_fk=exp.id, is_primary_timepoint_result=True).all()
+    )
+    assert [r.id for r in primaries] == [icp_row.id]
+    assert primaries[0].scalar_data.gross_ammonium_concentration_mM == 2.0
