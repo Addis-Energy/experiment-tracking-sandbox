@@ -63,7 +63,7 @@ These parsers handle real instrument output formats with edge cases accumulated 
 | ~~`long_format.py`~~ | **Retired 2026-11-13 (issue #189), file deleted.** Long-format LIMS-compatible data |⁷
 | ~~`metric_groups.py`~~ | **Retired 2026-11-13 (issue #189), file deleted.** Grouped metric upload templates |⁷
 | `timepoint_modifications.py` | Timepoint-level modification notes |⁶
-| `master_bulk_upload.py` | Master Results Dashboard sheet parser |² ⁵ ⁶ ⁸
+| `master_bulk_upload.py` | Master Results Dashboard sheet parser |² ⁵ ⁶ ⁸ ⁹
 
 ⁷ **Retired parsers (issue #189, 2026-11-13, with Mat Hearl's per-item sign-off;
 sweep findings L-S1 and L-S2).** These four modules had no FastAPI route. Their only
@@ -259,6 +259,22 @@ explicit "the sheet is right"; (b) only this parser opts in, so `scalar_results.
 replacing stored values; (c) a new sheet column whose field is compared must have an
 entry in `_CONFLICT_LABELS`, or its warning shows the raw field name. Tests: the
 fill-blanks section at the end of `tests/services/bulk_uploads/test_master_bulk_upload.py`.
+
+⁹ **Cumulative times recomputed once per chain (2026-12-07, Mat Hearl's sign-off, for
+Azure upload speed).** The v5 tracker upload took 167 s on Azure, near the ~230 s request
+limit, and 3,748 of its 13,068 queries were the per-vial-day lineage-chain recompute. Three
+edits: (1) `result_data["_defer_chain_update"] = True`, set after `sheet_fields` is
+derived so it never counts as a sheet field, makes `create_scalar_result_ex` skip its
+`update_cumulative_times_for_chain` call; (2) after a vial-day's `savepoint.commit()` its
+`experiment_fk` is added to `chain_fks`; (3) after the loop,
+`update_cumulative_times_for_chains(db, chain_fks)` runs once, in its own SAVEPOINT. On
+failure that SAVEPOINT rolls back and one warning is added; the upload does not fail.
+Load-bearing: a vial-day records its experiment in `chain_fks` only after its SAVEPOINT
+commits, and the recompute runs once, after the loop, in its own SAVEPOINT. Separately,
+since the same date `create_scalar_result_ex` no longer rewrites a value
+`same_stored_value` calls equal, so an unchanged re-upload writes no UPDATE and no
+`modifications_log` row. Tests: the cumulative-times section at the end of
+`tests/services/bulk_uploads/test_master_bulk_upload.py`.
 
 ## Alembic Migration History
 

@@ -118,6 +118,14 @@ class ScalarResultsService:
         # OVERWRITE=TRUE is the explicit way to make the sheet win.
         fill_blanks_only = bool(result_data.pop('_fill_blanks_only', False))
 
+        # 2026-12-07: a bulk caller that writes many vial-days of one lineage
+        # chain sets `_defer_chain_update` to skip the per-row cumulative-time
+        # recompute at the end of this method, and MUST then call
+        # `update_cumulative_times_for_chains` once after its loop (the Master
+        # Results parser does). Default off: every other caller keeps the
+        # per-row recompute.
+        defer_chain_update = bool(result_data.pop('_defer_chain_update', False))
+
         # Issue #122 PR-D: a parser's free-text Description column is a note on
         # the result, not a result column. Since 2026-11-09 it is a 'result_note'
         # (was 'observation'), the same type the Add Results form writes, so the
@@ -163,7 +171,7 @@ class ScalarResultsService:
             )
 
         # Find or create ExperimentalResults with deterministic timepoint merge rules.
-        experimental_result = ScalarResultsService._find_or_create_experimental_result(
+        experimental_result, timepoint_rows = ScalarResultsService._find_or_create_experimental_result(
             db=db,
             experiment=experiment,
             time_post_reaction=time_post_reaction,
@@ -193,7 +201,9 @@ class ScalarResultsService:
                 # upload has no authority over, so it is left alone.
                 for field in SCALAR_UPDATABLE_FIELDS:
                     if sheet_fields is None or field in sheet_fields:
-                        setattr(scalar_data, field, result_data.get(field))
+                        incoming = result_data.get(field)
+                        if not same_stored_value(old_snapshot[field], incoming):
+                            setattr(scalar_data, field, incoming)
             else:
                 for field in SCALAR_UPDATABLE_FIELDS:
                     if field not in result_data:
@@ -203,7 +213,12 @@ class ScalarResultsService:
                             and not same_stored_value(stored, incoming)):
                         conflicts.append((field, stored, incoming))
                         continue
-                    setattr(scalar_data, field, incoming)
+                    # 2026-12-07: an equal value is not rewritten. A naive sheet
+                    # date assigned over the tz-aware stored date of the same
+                    # day made SQLAlchemy emit an UPDATE, and the `!=` below
+                    # logged it: one junk audit row per vial-day per upload.
+                    if not same_stored_value(stored, incoming):
+                        setattr(scalar_data, field, incoming)
 
             # Build change tracking
             upsert = ScalarUpsertResult(experimental_result, action="updated")
@@ -294,10 +309,12 @@ class ScalarResultsService:
             db=db,
             experiment_fk=experiment.id,
             time_post_reaction=result_data.get('time_post_reaction'),
+            candidates=timepoint_rows,
         )
 
         # Recalculate cumulative times for the entire lineage chain
-        update_cumulative_times_for_chain(db, experiment.id)
+        if not defer_chain_update:
+            update_cumulative_times_for_chain(db, experiment.id)
 
         return upsert
     
@@ -431,9 +448,13 @@ class ScalarResultsService:
         experiment: Experiment,
         time_post_reaction: float = None,
         incoming_data_type: str = "scalar",
-    ) -> ExperimentalResults:
+    ) -> Tuple[ExperimentalResults, List[ExperimentalResults]]:
         """
         Find existing ExperimentalResults or create new one.
+
+        Also returns the timepoint's candidate rows (with a newly created row
+        appended), so ``ensure_primary_result_for_timepoint`` need not look
+        them up again (2026-12-07).
         Reuses any existing result for the same time point (Scalar service handles updates/merges).
 
         A legacy NULL-time row is never adopted: a re-upload with a time creates
@@ -447,7 +468,8 @@ class ScalarResultsService:
             time_post_reaction: Time point in days (optional)
 
         Returns:
-            ExperimentalResults object (new or existing)
+            ``(row, candidates)``: the ExperimentalResults row (new or
+            existing) and every row of its timepoint bucket.
         """
         candidates = find_timepoint_candidates(
             db=db,
@@ -456,12 +478,13 @@ class ScalarResultsService:
         )
         existing = choose_parent_candidate(candidates, incoming_data_type=incoming_data_type)
         if existing:
-            return existing
-        return create_experimental_result_row(
+            return existing, candidates
+        created = create_experimental_result_row(
             db=db,
             experiment=experiment,
             time_post_reaction=time_post_reaction,
         )
+        return created, [*candidates, created]
 
     @staticmethod
     def get_scalar_results_for_experiment(db: Session, experiment_id: str) -> List[ScalarResults]:
