@@ -118,6 +118,14 @@ class ScalarResultsService:
         # OVERWRITE=TRUE is the explicit way to make the sheet win.
         fill_blanks_only = bool(result_data.pop('_fill_blanks_only', False))
 
+        # 2026-12-07: a bulk caller that writes many vial-days of one lineage
+        # chain sets `_defer_chain_update` to skip the per-row cumulative-time
+        # recompute at the end of this method, and MUST then call
+        # `update_cumulative_times_for_chains` once after its loop (the Master
+        # Results parser does). Default off: every other caller keeps the
+        # per-row recompute.
+        defer_chain_update = bool(result_data.pop('_defer_chain_update', False))
+
         # Issue #122 PR-D: a parser's free-text Description column is a note on
         # the result, not a result column. Since 2026-11-09 it is a 'result_note'
         # (was 'observation'), the same type the Add Results form writes, so the
@@ -304,7 +312,8 @@ class ScalarResultsService:
         )
 
         # Recalculate cumulative times for the entire lineage chain
-        update_cumulative_times_for_chain(db, experiment.id)
+        if not defer_chain_update:
+            update_cumulative_times_for_chain(db, experiment.id)
 
         return upsert
     
