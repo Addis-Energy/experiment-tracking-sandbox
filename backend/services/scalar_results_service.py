@@ -193,7 +193,9 @@ class ScalarResultsService:
                 # upload has no authority over, so it is left alone.
                 for field in SCALAR_UPDATABLE_FIELDS:
                     if sheet_fields is None or field in sheet_fields:
-                        setattr(scalar_data, field, result_data.get(field))
+                        incoming = result_data.get(field)
+                        if not same_stored_value(old_snapshot[field], incoming):
+                            setattr(scalar_data, field, incoming)
             else:
                 for field in SCALAR_UPDATABLE_FIELDS:
                     if field not in result_data:
@@ -203,7 +205,12 @@ class ScalarResultsService:
                             and not same_stored_value(stored, incoming)):
                         conflicts.append((field, stored, incoming))
                         continue
-                    setattr(scalar_data, field, incoming)
+                    # 2026-12-07: an equal value is not rewritten. A naive sheet
+                    # date assigned over the tz-aware stored date of the same
+                    # day made SQLAlchemy emit an UPDATE, and the `!=` below
+                    # logged it: one junk audit row per vial-day per upload.
+                    if not same_stored_value(stored, incoming):
+                        setattr(scalar_data, field, incoming)
 
             # Build change tracking
             upsert = ScalarUpsertResult(experimental_result, action="updated")
