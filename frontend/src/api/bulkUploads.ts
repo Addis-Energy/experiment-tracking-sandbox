@@ -122,9 +122,22 @@ function fileForm(file: File): FormData {
   return fd
 }
 
+/**
+ * Per-request timeout for bulk uploads, overriding the shared client's 30 s.
+ * On Azure a large Master Results upload can run past 30 s (each row is several
+ * database round trips), and the browser used to give up while the server kept
+ * working. Azure App Service ends any request at ~230 s regardless, so this
+ * sits just past that: the browser never abandons an upload Azure would still
+ * have completed.
+ */
+export const UPLOAD_TIMEOUT_MS = 240_000
+
 function post<T>(path: string, body?: FormData | null): Promise<T> {
   return apiClient
-    .post<T>(path, body ?? undefined, body ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined)
+    .post<T>(path, body ?? undefined, {
+      timeout: UPLOAD_TIMEOUT_MS,
+      ...(body ? { headers: { 'Content-Type': 'multipart/form-data' } } : {}),
+    })
     .then((r) => r.data)
 }
 
