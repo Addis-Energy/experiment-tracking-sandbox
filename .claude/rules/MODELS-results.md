@@ -103,6 +103,15 @@ Stores solution chemistry measurements.
     run's values (207 of 499 rows on the v3 Dashboard, 2026-07-30), and nothing
     was ever computed from them without a concentration — but persisted, they
     were indistinguishable from a real measurement.
+  - **Unchanged values are not rewritten (2026-12-07):** on both update
+    branches `create_scalar_result_ex` skips a field `same_stored_value` calls
+    equal, so a re-upload writes no UPDATE and no `modifications_log` row for
+    it. Before this, a naive sheet date over the tz-aware stored date of the
+    same day logged a junk audit row per vial-day per upload (195,110 rows on
+    the 2026-12-01 production copy); `database/data_migrations/delete_noop_date_audit_rows_026.py`
+    deletes them. The `_defer_chain_update` control key (Master Results parser
+    only) skips the per-row cumulative-time recompute; the caller then runs
+    `update_cumulative_times_for_chains` once (LOCKED_COMPONENTS ⁹).
   - Derived (PV = nRT at 20 °C): `h2_micromoles`, `h2_mass_ug`, `h2_grams_per_ton_yield`.
 - **Background**: `background_experiment_id`, `background_experiment_fk` (optional FK to `Experiment`).
 
