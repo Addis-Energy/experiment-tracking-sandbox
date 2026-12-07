@@ -185,11 +185,13 @@ def main(apply: bool, db: Optional[Session] = None) -> None:
         db.commit()
         after = _total(db)
         remaining = len(build_plan(db).target_ids)
-        print(f"modifications_log rows after: {after}")
-        summary_rows = 1 if deleted else 0
-        if deleted != len(plan.target_ids) or remaining != 0 or after != before - deleted + summary_rows:
-            print(f"WARNING: deleted {deleted}, planned {len(plan.target_ids)}, "
-                  f"remaining targets {remaining}, after {after}", file=sys.stderr)
+        # The total is informational only: the live app keeps writing audit
+        # rows while this runs, so before - deleted need not equal after.
+        print(f"modifications_log rows after: {after} (other activity may add rows meanwhile)")
+        if deleted != len(plan.target_ids) or remaining != 0:
+            print(f"WARNING: the delete was committed, but deleted {deleted} vs planned "
+                  f"{len(plan.target_ids)}, and {remaining} targets remain. Re-run the dry run.",
+                  file=sys.stderr)
             sys.exit(2)
         print(f"\nApplied. {deleted} audit rows deleted (matches the dry-run plan).")
     except Exception as exc:  # noqa: BLE001

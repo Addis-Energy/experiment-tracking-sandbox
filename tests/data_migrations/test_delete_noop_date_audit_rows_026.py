@@ -117,3 +117,22 @@ def test_second_run_is_a_no_op(migration_session):
     assert apply_plan(migration_session, plan) == 0
     migration_session.commit()
     assert _count(migration_session) == before
+
+
+def test_apply_tolerates_concurrent_audit_writes(migration_session, monkeypatch, capsys):
+    """On production the app keeps writing audit rows during --apply. A row
+    written by someone else must not turn a successful apply into exit 2."""
+    import database.data_migrations.delete_noop_date_audit_rows_026 as m026
+
+    _junk(migration_session, 2)
+    real_apply = m026.apply_plan
+
+    def apply_while_app_writes(db, plan):
+        _log(db, {"final_ph": 6.0}, {"final_ph": 7.0})  # a concurrent researcher edit
+        return real_apply(db, plan)
+
+    monkeypatch.setattr(m026, "apply_plan", apply_while_app_writes)
+    main(apply=True, db=migration_session)  # must not sys.exit
+
+    assert "Applied." in capsys.readouterr().out
+    assert build_plan(migration_session).target_ids == []
