@@ -1093,3 +1093,30 @@ rollback path is no longer needed. [PS] as administrator on the lab PC.
    URL stays the same, so `backup.config.psd1` needs no change.
 5. Update the issue and `docs/deployment/PRODUCTION_DEPLOYMENT.md` to say the lab PC
    app is retired.
+
+## R7 Diagnosing slow or failed bulk uploads
+
+Every bulk upload writes two log lines (since 2026-12-07,
+`fix/bulk-upload-event-loop`): `bulk_upload_started` (`upload_type`, `user`,
+`file_kb`) before any work, and `bulk_upload_finished` (`outcome`,
+`duration_s`, `peak_rss_mb`) when the route returns or raises. Uploads run on a
+worker thread, so a slow one no longer freezes the site for everyone else.
+
+1. Stream the app log while someone repeats the upload (Section 0 first):
+   ```bash
+   az webapp log tail -g "$APP_RG" -n "$APP" | grep --line-buffered bulk_upload_
+   ```
+   If nothing at all appears, container logging is off. Turning it on is a
+   config change, so check with Mat first:
+   `az webapp log config -g "$APP_RG" -n "$APP" --docker-container-logging filesystem`.
+2. Read the result:
+   - **`started` with no `finished`, then the app restarts:** the process died
+     mid-upload, most likely out of memory on the B1 plan (1.75 GB). Compare the
+     last `peak_rss_mb` you saw. The fix is memory (a larger plan or a leaner
+     workbook read), not a timeout.
+   - **`duration_s` near 230:** Azure's front end ends any request at about
+     230 s, and the browser waits 240 s (`UPLOAD_TIMEOUT_MS`). The upload needs
+     to get faster (fewer queries per row, or a larger database tier), since no
+     timeout setting can raise that limit.
+   - **`outcome=raised`:** an exception escaped the route (for example the 403
+     on bulk deletion). The line just before it says which.

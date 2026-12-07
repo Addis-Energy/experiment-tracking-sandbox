@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import functools
 import io
 import json
 import sys
+import time
 from types import ModuleType
-from typing import Callable, Optional, Union
+from typing import Any, Callable, Optional, TypeVar, Union
 
 import structlog
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, File
@@ -182,8 +184,71 @@ def _upload_failed(
     return UploadResponse(created=0, updated=0, skipped=0, errors=[str(exc)], message=message)
 
 
+# ---------------------------------------------------------------------------
+# Sync routes + upload timing (bulk-upload timeouts on Azure, 2026-12-07)
+# ---------------------------------------------------------------------------
+# Every upload route below is a plain ``def``, never ``async def``. Production
+# runs ONE uvicorn worker; an ``async def`` route calling a blocking parser held
+# that worker's event loop for the whole upload, so every other request (page
+# loads, logins) hung until it finished. A ``def`` route runs in FastAPI's
+# thread pool, and the event loop keeps serving everyone else. Read the upload
+# with ``file.file.read()`` (sync), not ``await file.read()``.
+# tests/api/test_bulk_upload_event_loop.py enforces this for every POST route.
+
+_Route = TypeVar("_Route", bound=Callable[..., Any])
+
+
+def _peak_rss_mb() -> Optional[float]:
+    """The process's peak resident memory in MB, or None where unsupported.
+
+    ``ru_maxrss`` is in kilobytes on Linux (App Service). ``resource`` does not
+    exist on Windows (dev), so this returns None there.
+    """
+    try:
+        import resource  # noqa: PLC0415
+    except ImportError:
+        return None
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+
+
+def _logged_upload(upload_type: str) -> Callable[[_Route], _Route]:
+    """Log ``bulk_upload_started`` and ``bulk_upload_finished`` around a route.
+
+    The started line is written before any work, so a process killed mid-upload
+    (e.g. out of memory on the B1 plan) leaves a start with no finish in the
+    App Service log. ``outcome`` is ``ok`` when the route returned a response
+    (including the handled all-zero failure response) and ``raised`` when an
+    exception (such as an HTTPException) escaped it.
+    """
+    def decorate(route: _Route) -> _Route:
+        @functools.wraps(route)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            upload = kwargs.get("file")
+            size = getattr(upload, "size", None)
+            user = getattr(kwargs.get("current_user"), "email", None)
+            log.info(
+                "bulk_upload_started", upload_type=upload_type, user=user,
+                file_kb=round(size / 1024, 1) if size is not None else None,
+            )
+            start = time.perf_counter()
+            outcome = "raised"
+            try:
+                result = route(*args, **kwargs)
+                outcome = "ok"
+                return result
+            finally:
+                log.info(
+                    "bulk_upload_finished", upload_type=upload_type, user=user,
+                    outcome=outcome, duration_s=round(time.perf_counter() - start, 2),
+                    peak_rss_mb=_peak_rss_mb(),
+                )
+        return wrapper  # type: ignore[return-value]
+    return decorate
+
+
 @router.post("/scalar-results", response_model=UploadResponse)
-async def upload_scalar_results(
+@_logged_upload("scalar-results")
+def upload_scalar_results(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -192,7 +257,7 @@ async def upload_scalar_results(
     """Upload a Solution Chemistry Excel file and upsert scalar results."""
     _ensure_variable_config("SCALAR_RESULTS_TEMPLATE_HEADERS", lambda: dict(_SCALAR_RESULTS_TEMPLATE_HEADERS))
     from backend.services.bulk_uploads.scalar_results import ScalarResultsUploadService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors, feedbacks = ScalarResultsUploadService.bulk_upsert_from_excel_ex(
             db, file_bytes
@@ -210,7 +275,8 @@ async def upload_scalar_results(
 
 
 @router.post("/new-experiments", response_model=UploadResponse)
-async def upload_new_experiments(
+@_logged_upload("new-experiments")
+def upload_new_experiments(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     plan_hash: Optional[str] = Form(None),
@@ -225,7 +291,7 @@ async def upload_new_experiments(
     (item 4) — the plan is still returned in full so the researcher can fix it.
     """
     from backend.services.bulk_uploads.new_experiments import NewExperimentsUploadService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors, warnings, _info, svc_plan = (
             NewExperimentsUploadService.bulk_upsert_from_excel_ex(db, file_bytes)
@@ -264,7 +330,8 @@ async def upload_new_experiments(
 
 
 @router.post("/pxrf", response_model=UploadResponse)
-async def upload_pxrf(
+@_logged_upload("pxrf")
+def upload_pxrf(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -273,7 +340,7 @@ async def upload_pxrf(
     """Upload a pXRF CSV/Excel file and re-evaluate characterized status for affected samples."""
     _ensure_variable_config("PXRF_REQUIRED_COLUMNS", lambda: set(_PXRF_REQUIRED_COLUMNS))
     from backend.services.bulk_uploads.pxrf_data import PXRFUploadService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
 
     # Lightweight extraction of reading_no values for post-upload reverse-match.
     # Mirrors the normalization in PXRFUploadService._clean_dataframe.
@@ -391,7 +458,8 @@ async def upload_pxrf(
 
 
 @router.post("/aeris-xrd", response_model=UploadResponse)
-async def upload_aeris_xrd(
+@_logged_upload("aeris-xrd")
+def upload_aeris_xrd(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -399,7 +467,7 @@ async def upload_aeris_xrd(
 ) -> UploadResponse:
     """Upload an Aeris XRD file (time-series mineral phases)."""
     from backend.services.bulk_uploads.aeris_xrd import AerisXRDUploadService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors = AerisXRDUploadService.bulk_upsert_from_excel(db, file_bytes)
         _finalize_write(db, dry_run)
@@ -415,7 +483,8 @@ async def upload_aeris_xrd(
 # ---------------------------------------------------------------------------
 
 @router.post("/master-results", response_model=UploadResponse)
-async def upload_master_results(
+@_logged_upload("master-results")
+def upload_master_results(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -429,7 +498,7 @@ async def upload_master_results(
     """
     from backend.services.bulk_uploads.master_bulk_upload import MasterBulkUploadService  # noqa: PLC0415
     try:
-        file_bytes = await file.read()
+        file_bytes = file.file.read()
         outcome = MasterBulkUploadService.from_bytes_ex(db, file_bytes)
         created, updated, skipped = outcome.created, outcome.updated, outcome.skipped
         _finalize_write(db, dry_run)
@@ -447,7 +516,8 @@ async def upload_master_results(
 
 
 @router.post("/icp-oes", response_model=UploadResponse)
-async def upload_icp_oes(
+@_logged_upload("icp-oes")
+def upload_icp_oes(
     file: UploadFile = File(...),
     overwrite: bool = Form(False),
     dry_run: bool = Form(False),
@@ -467,7 +537,7 @@ async def upload_icp_oes(
     # production. Migration 5840d41bf18d backfills them.
     _ensure_variable_config("ICP_FIXED_ELEMENT_FIELDS", _icp_fixed_element_fields)
     from backend.services.icp_service import ICPService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         processed_data, parse_errors, parse_warnings, skipped_count = (
             ICPService.parse_and_process_icp_file_ex(file_bytes)
@@ -502,7 +572,8 @@ async def upload_icp_oes(
 
 
 @router.post("/xrd-mineralogy", response_model=UploadResponse)
-async def upload_xrd_mineralogy(
+@_logged_upload("xrd-mineralogy")
+def upload_xrd_mineralogy(
     file: UploadFile = File(...),
     overwrite: bool = Form(False),
     dry_run: bool = Form(False),
@@ -515,7 +586,7 @@ async def upload_xrd_mineralogy(
     (experiment+timepoint or sample) are deleted before the new phases are inserted.
     """
     from backend.services.bulk_uploads.xrd_upload import XRDAutoDetectService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors = XRDAutoDetectService.upload(
             db, file_bytes, overwrite=overwrite
@@ -531,7 +602,8 @@ async def upload_xrd_mineralogy(
 
 
 @router.post("/timepoint-modifications", response_model=UploadResponse)
-async def upload_timepoint_modifications(
+@_logged_upload("timepoint-modifications")
+def upload_timepoint_modifications(
     file: UploadFile = File(...),
     overwrite_existing: bool = Form(False),
     dry_run: bool = Form(False),
@@ -540,7 +612,7 @@ async def upload_timepoint_modifications(
 ) -> UploadResponse:
     """Bulk-add 'modification' notes to existing result timepoints (one slot per uploader; writes audit log)."""
     from backend.services.bulk_uploads.timepoint_modifications import TimepointModificationsService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         updated, skipped, errors, feedbacks = TimepointModificationsService.bulk_set_from_bytes(
             db, file_bytes,
@@ -559,7 +631,8 @@ async def upload_timepoint_modifications(
 
 
 @router.post("/experiment-descriptions", response_model=UploadResponse)
-async def upload_experiment_descriptions(
+@_logged_upload("experiment-descriptions")
+def upload_experiment_descriptions(
     file: UploadFile = File(...),
     overwrite_existing: bool = Form(False),
     dry_run: bool = Form(False),
@@ -568,7 +641,7 @@ async def upload_experiment_descriptions(
 ) -> UploadResponse:
     """Bulk-set each experiment's 'description' note (existing ones replaced only when overwrite_existing)."""
     from backend.services.bulk_uploads.experiment_descriptions import ExperimentDescriptionsService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors, feedbacks = ExperimentDescriptionsService.bulk_set_from_bytes(
             db, file_bytes,
@@ -589,7 +662,8 @@ async def upload_experiment_descriptions(
 
 
 @router.post("/rock-inventory", response_model=UploadResponse)
-async def upload_rock_inventory(
+@_logged_upload("rock-inventory")
+def upload_rock_inventory(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -597,7 +671,7 @@ async def upload_rock_inventory(
 ) -> UploadResponse:
     """Upload a Rock Inventory Excel file."""
     from backend.services.bulk_uploads.rock_inventory import RockInventoryService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, _images, skipped, errors, warnings = (
             RockInventoryService.bulk_upsert_samples(db, file_bytes, [])
@@ -614,7 +688,8 @@ async def upload_rock_inventory(
 
 
 @router.post("/chemical-inventory", response_model=UploadResponse)
-async def upload_chemical_inventory(
+@_logged_upload("chemical-inventory")
+def upload_chemical_inventory(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -622,7 +697,7 @@ async def upload_chemical_inventory(
 ) -> UploadResponse:
     """Upload a Chemical Inventory Excel file."""
     from backend.services.bulk_uploads.chemical_inventory import ChemicalInventoryService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors = ChemicalInventoryService.bulk_upsert_from_excel(
             db, file_bytes
@@ -638,7 +713,8 @@ async def upload_chemical_inventory(
 
 
 @router.post("/elemental-composition", response_model=UploadResponse)
-async def upload_elemental_composition(
+@_logged_upload("elemental-composition")
+def upload_elemental_composition(
     file: UploadFile = File(...),
     default_unit: Optional[str] = Form(None),
     dry_run: bool = Form(False),
@@ -652,7 +728,7 @@ async def upload_elemental_composition(
     Analyte table is auto-created with this unit (e.g. "ppm", "%", "wt%").
     """
     from backend.services.bulk_uploads.actlabs_titration_data import ElementalCompositionService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         created, updated, skipped, errors = ElementalCompositionService.bulk_upsert_wide_from_excel(
             db, file_bytes, default_unit=default_unit
@@ -668,7 +744,8 @@ async def upload_elemental_composition(
 
 
 @router.post("/actlabs-rock", response_model=Union[UploadResponse, ConflictCheckResponse])
-async def upload_actlabs_rock(
+@_logged_upload("actlabs-rock")
+def upload_actlabs_rock(
     file: UploadFile = File(...),
     resolutions: Optional[str] = Form(None),
     dry_run: bool = Form(False),
@@ -687,7 +764,7 @@ async def upload_actlabs_rock(
     dry_run applies to both write paths (Phase 1's no-conflict direct import and
     Phase 2) — the preflight-only path never writes regardless of dry_run.
     """
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
 
     # Phase 2: caller has already resolved conflicts
     if resolutions is not None:
@@ -750,7 +827,8 @@ async def upload_actlabs_rock(
 
 
 @router.post("/experiment-status", response_model=UploadResponse)
-async def upload_experiment_status(
+@_logged_upload("experiment-status")
+def upload_experiment_status(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     db: Session = Depends(get_db),
@@ -758,7 +836,7 @@ async def upload_experiment_status(
 ) -> UploadResponse:
     """Upload an Experiment Status Excel file (per-row status/date/reactor updates)."""
     from backend.services.bulk_uploads.experiment_status import ExperimentStatusService  # noqa: PLC0415
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         preview = ExperimentStatusService.preview_status_changes_from_excel(db, file_bytes)
         if preview.errors:
@@ -806,7 +884,8 @@ BULK_DELETE_ALLOWED_EMAIL = "mhearl@addisenergy.com"
 
 
 @router.post("/experiment-deletion", response_model=UploadResponse)
-async def upload_experiment_deletion(
+@_logged_upload("experiment-deletion")
+def upload_experiment_deletion(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: FirebaseUser = Depends(verify_firebase_token),
@@ -833,7 +912,7 @@ async def upload_experiment_deletion(
         delete_experiments_from_file,
     )
 
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     try:
         result = delete_experiments_from_file(
             db, file_bytes, filename=file.filename, modified_by=current_user.email,
